@@ -70,3 +70,19 @@
 .atlas-legend__track { width: 20px; border-top: 2.5px solid var(--map-route); border-radius: 2px; }
 .atlas-legend__origin { width: 9px; height: 9px; border: 2px solid var(--map-selected-route); border-radius: 50%; }
 .atlas-legend__destination { width: 8px; height: 8px; background: var(--map-selected-route); transform: rotate(45deg); }
+
+/* Clickable routes: a fat transparent hit-area under the thin visible line. */
+.atlas-route-group--interactive { cursor: pointer; }
+.atlas-route-group--interactive:focus-visible .atlas-route { outline: 3px solid #fff; outline-offset: 2px; }
+.atlas-route-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.atlas-route-group--interactive:hover .atlas-route:not(.atlas-route--selected) { stroke: var(--map-selected-route); opacity: .85; }
+
+/* Airport search: floats over the top-left of the canvas, clear of the zoom controls. */
+.atlas-search { position: absolute; top: var(--space-m); left: var(--space-m); z-index: 2; width: min(16rem, calc(100% - 7rem)); }
+.atlas-search .searchfield input {
+  min-height: 40px; background: rgba(5, 1, 13, .72); border-color: var(--line); color: #fff;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.atlas-search .searchfield input::placeholder { color: var(--ink-3); }
+.atlas-search .searchfield input:focus { background: var(--surface); color: var(--ink); }
+.atlas-search__results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; width: auto; max-height: 14rem; }
