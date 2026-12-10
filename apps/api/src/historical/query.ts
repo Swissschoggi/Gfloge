@@ -93,6 +93,11 @@ type RawCandidate = {
 type AirportRef = { icao: string | null; iata: string | null; name: string; tz: string | null }
 type AirlineRef = { icao: string | null; iata: string | null; name: string }
 
+export function flightNumberSuffix(code: string): string | null {
+  const match = compactCode(code).match(/^[A-Z]+(\d+[A-Z]?)$/)
+  return match?.[1] ?? null
+}
+
 export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearchCriteria): Promise<HistoricalSearchResult> {
   if (!duckdbAvailable()) {
     return { duckdbAvailable: false, covered: false, candidates: [], note: 'DuckDB binding is not installed on this host, so installed Parquet datasets cannot be queried.' }
@@ -170,7 +175,7 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
       const reporting = cleanValue(row.Reporting_Airline)?.toUpperCase() ?? ''
       const number = cleanValue(row.Flight_Number_Reporting_Airline) ?? ''
       const callsign = `${reporting}${number}`.trim()
-      if (!callsign) continue
+      if (!callsign || !matchesCallsign(callsign, criteria)) continue
       const origin = item.depIata
       const destination = item.arrIata
       const depAirport = origin ? airportByIata.get(origin) : null
@@ -179,7 +184,6 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
       arrIcao = arrAirport?.icao ?? null
       if (criteria.departureCodes?.length && !criteria.departureCodes.some((code) => [origin, depIcao, depAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
       if (criteria.arrivalCodes?.length && !criteria.arrivalCodes.some((code) => [destination, arrIcao, arrAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
-      if (criteria.callsigns?.length && !criteria.callsigns.includes(compactCode(callsign))) continue
       const airline = reporting ? airlineByIata.get(reporting) ?? airlineByIcao.get(reporting) ?? null : null
       if (criteria.airlineCodes?.length && !criteria.airlineCodes.some((code) => [reporting, airline?.iata, airline?.icao].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
       const registration = cleanValue(row.Tail_Number)?.toUpperCase().replace(/[\s-]+/g, '') ?? null
@@ -234,7 +238,7 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
       const timezone = depAirport?.tz ?? 'UTC'
       if (criteria.departureTime && depAirport?.tz && !withinLocalTime(departureInstant, criteria.departureTime, criteria.timeWindowMinutes ?? 90, timezone)) continue
       const callsign = cleanValue(row.Callsign) ?? ''
-      if (criteria.callsigns?.length && !criteria.callsigns.includes(compactCode(callsign))) continue
+      if (!matchesCallsign(callsign, criteria)) continue
       candidate = {
         datasetKey: item.datasetKey,
         datasetKeys: [item.datasetKey],
@@ -272,14 +276,42 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
     deduped.set(key, candidate)
   }
   const candidates = [...deduped.values()].sort((a, b) => (a.departureTimeUtc ?? '').localeCompare(b.departureTimeUtc ?? '')).slice(0, 200)
+  const datasetLabels = datasets.map((dataset) => (dataset.source === 'bts' ? `US DOT ${dataset.datasetKey}` : `ADS-B ${dataset.datasetKey}`))
   return {
     duckdbAvailable: true,
     covered: true,
     candidates,
     note: candidates.length === 0
-      ? 'Installed historical datasets covering this date were searched and contained no matching observation.'
-      : `${candidates.length} historical observation${candidates.length === 1 ? '' : 's'} found. Review each candidate; these are not confirmed future schedules.`,
+      ? `Searched ${datasetLabels.join(', ')}. No matching observation.`
+      : `${candidates.length} historical observation${candidates.length === 1 ? '' : 's'} found in ${datasetLabels.join(', ')}. Review each candidate; these are not confirmed future schedules.`,
   }
+}
+
+function addCallsignSql(expression: string, criteria: HistoricalSearchCriteria, where: string[], params: unknown[]): void {
+  const callsigns = [...new Set((criteria.callsigns ?? []).map(compactCode).filter(Boolean))]
+  if (!callsigns.length) return
+  const suffixes = [...new Set(callsigns.map(flightNumberSuffix).filter((value): value is string => !!value))]
+  const routeKnown = Boolean(criteria.departureCodes?.length || criteria.arrivalCodes?.length)
+  if (routeKnown && suffixes.length) {
+    where.push(`(${expression} IN (${callsigns.map(() => '?').join(',')}) OR ${suffixes.map(() => `${expression} LIKE ?`).join(' OR ')})`)
+    params.push(...callsigns, ...suffixes.map((suffix) => `%${suffix}`))
+    return
+  }
+  where.push(`${expression} IN (${callsigns.map(() => '?').join(',')})`)
+  params.push(...callsigns)
+}
+
+function matchesCallsign(callsign: string, criteria: HistoricalSearchCriteria): boolean {
+  if (!criteria.callsigns?.length) return true
+  const compact = compactCode(callsign)
+  if (criteria.callsigns.includes(compact)) return true
+  // IATA/ICAO prefixes differ (CX382 vs CPA382). When a route is supplied the
+  // flight-number suffix is specific enough to offer the observation as a candidate.
+  if (!criteria.departureCodes?.length && !criteria.arrivalCodes?.length) return false
+  return criteria.callsigns.some((code) => {
+    const suffix = flightNumberSuffix(code)
+    return Boolean(suffix && compact.endsWith(suffix))
+  })
 }
 
 function dateKey(value: unknown): string | null {
@@ -318,11 +350,12 @@ export async function queryBtsCriteria(duckdb: unknown, filePath: string, criter
       'TRY_CAST("FlightDate" AS DATE) = CAST(? AS DATE)',
     ]
     const params: unknown[] = [filePath, criteria.date]
-    const callsigns = [...new Set((criteria.callsigns ?? []).map(compactCode).filter(Boolean))]
-    if (callsigns.length) {
-      where.push(`regexp_replace(upper(concat(coalesce("Reporting_Airline", ''), coalesce("Flight_Number_Reporting_Airline", ''))), '[^A-Z0-9]', '', 'g') IN (${callsigns.map(() => '?').join(',')})`)
-      params.push(...callsigns)
-    }
+    addCallsignSql(
+      `regexp_replace(upper(concat(coalesce("Reporting_Airline", ''), coalesce("Flight_Number_Reporting_Airline", ''))), '[^A-Z0-9]', '', 'g')`,
+      criteria,
+      where,
+      params
+    )
     const addCodeFilter = (column: string, values: string[] | undefined) => {
       const codes = [...new Set((values ?? []).map((value) => value.trim().toUpperCase()).filter(Boolean))]
       if (!codes.length) return
@@ -413,7 +446,7 @@ async function queryParquetCriteria(duckdb: unknown, filePath: string, criteria:
       where.push(`regexp_replace(upper(trim("${column}")), '[^A-Z0-9]', '', 'g') IN (${normalized.map(() => '?').join(',')})`)
       params.push(...normalized)
     }
-    addCodes('Callsign', criteria.callsigns)
+    addCallsignSql(`regexp_replace(upper(trim("Callsign")), '[^A-Z0-9]', '', 'g')`, criteria, where, params)
     addCodes('Airline', criteria.airlineCodes)
     addCodes('Reg', criteria.registration ? [criteria.registration] : undefined)
     const addAirportFilter = (primary: string, values: string[] | undefined) => {
