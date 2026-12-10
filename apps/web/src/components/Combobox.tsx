@@ -140,7 +140,14 @@ export function Combobox<T extends ComboboxOption>({
         value={value ? getValueLabel(value) : search}
         onChange={(event) => handleChange(event.target.value)}
         onKeyDown={handleKeyDown}
-        onFocus={() => setOpen(true)}
+        onFocus={(event) => {
+          setOpen(true)
+          if (value) event.currentTarget.select()
+        }}
+        onClick={(event) => {
+          // Replacing a chosen value should start a fresh search, not append.
+          if (value) event.currentTarget.select()
+        }}
         onBlur={() => setOpen(false)}
         placeholder={placeholder}
       />

@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse } from '@gfloge/shared'
+import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse, HealthPayload } from '@gfloge/shared'
 import { api } from '../api/client'
 import { Combobox } from '../components/Combobox'
+import { useDebouncedValue } from '../lib/useDebouncedValue'
 // StatusBadge intentionally omitted; candidate evidence labels carry source confidence.
 
 type Mode = 'track' | 'log'
@@ -33,15 +34,13 @@ export function AddFlightPage() {
   const [follow, setFollow] = useState(true)
   const [manualId, setManualId] = useState<string | null>(null)
 
-  const airports = useQuery({
-    queryKey: ['airports', ''],
-    queryFn: () => api.get<{ results: AirportSearchResult[] }>('/api/v1/airports'),
-  })
+  const health = useQuery({ queryKey: ['health'], queryFn: () => api.get<HealthPayload>('/api/health') })
 
-  const airlines = useQuery({
-    queryKey: ['airlines', ''],
-    queryFn: () => api.get<{ results: AirlineSearchResult[] }>('/api/v1/airlines'),
-  })
+  // Past flights are often outside schedule/historical coverage, so make the
+  // manual path a first-class option instead of a collapsed afterthought.
+  useEffect(() => {
+    if (mode === 'log') setManualOpen(true)
+  }, [mode])
 
   const lookup = useMutation({
     mutationFn: async () => {
@@ -139,11 +138,21 @@ export function AddFlightPage() {
     })
     setSelected(null)
     setManualId(null)
-    navigate('/')
+    navigate(loggingState === 'flown' ? '/logbook' : '/')
   }
 
   const candidates = result?.candidates ?? []
   const sources = result?.sources ?? []
+  const scheduleReady = health.data?.providers.some((provider) => provider.id !== 'demo' && provider.configured && provider.capabilities.includes('schedule') && provider.status === 'ready') ?? false
+  const canSearchSchedules = scheduleReady || health.data?.seed.demo === true
+
+  function openManual() {
+    setManualOpen(true)
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.requestAnimationFrame(() => {
+      document.getElementById('manual-entry')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    })
+  }
 
   return (
     <div className="page add-flight-page">
@@ -152,7 +161,11 @@ export function AddFlightPage() {
         <div>
           <p className="eyebrow">Add to your flight record</p>
           <h1>Track or log a flight</h1>
-          <p>Look up a schedule when a provider is available, or enter a flight yourself.</p>
+          <p>
+            {mode === 'track'
+              ? 'Search schedules when a provider is available, or enter the flight yourself.'
+              : 'Search stored and historical records, or enter the flight yourself if it is not there.'}
+          </p>
         </div>
       </header>
 
@@ -172,6 +185,13 @@ export function AddFlightPage() {
         </p>
       </fieldset>
 
+      {health.data && !canSearchSchedules && (
+        <p className="form-note add-flight-provider-note" role="status">
+          No schedule provider is configured, so a search can only find flights already stored on this instance.{' '}
+          <button type="button" className="quietlink" onClick={openManual}>Enter the flight manually</button>.
+        </p>
+      )}
+
       <div className="add-flight-workspace">
         <section className="data-panel add-flight-lookup">
           <h2 className="data-panel__title">Search flights</h2>
@@ -187,7 +207,6 @@ export function AddFlightPage() {
                 label="Departure airport"
                 value={departure}
                 onChange={setDeparture}
-                options={airports.data?.results ?? []}
               />
             </div>
             <div className="field">
@@ -197,7 +216,6 @@ export function AddFlightPage() {
                 label="Arrival airport"
                 value={arrival}
                 onChange={setArrival}
-                options={airports.data?.results ?? []}
               />
             </div>
             <div className="field">
@@ -207,7 +225,6 @@ export function AddFlightPage() {
                 label="Airline"
                 value={airline}
                 onChange={setAirline}
-                options={airlines.data?.results ?? []}
               />
             </div>
             <div className="field">
@@ -236,6 +253,9 @@ export function AddFlightPage() {
               {lookup.isPending ? 'Searching…' : 'Search flights'}
             </button>
           </form>
+          <p className="form-note add-flight-manual-link">
+            Can’t find it? <button type="button" className="quietlink" onClick={openManual}>Enter the flight manually</button>.
+          </p>
 
           {searched && !lookup.isPending && result && (
             <div className="flight-search-results">
@@ -290,7 +310,10 @@ export function AddFlightPage() {
                   ))}
                 </ul>
               ) : (
-                <p className="form-note">No verified or observed flight matched these criteria. You can still enter the journey manually.</p>
+                <div className="flight-search-empty">
+                  <p className="form-note">No verified or observed flight matched. If the flight was real, it may be outside the configured providers’ coverage.</p>
+                  <button type="button" className="btn-outline" onClick={openManual}>Enter this flight manually</button>
+                </div>
               )}
             </div>
           )}
@@ -304,26 +327,42 @@ export function AddFlightPage() {
 
         <aside className="add-flight-aside">
           {(selected || manualId) && (
-            <section className="data-panel add-flight-selection">
-              <h2 className="data-panel__title">Save flight</h2>
+            <section id="save-flight" className="data-panel add-flight-selection">
+              <h2 className="data-panel__title">{mode === 'track' ? 'Save flight' : 'Add to logbook'}</h2>
               <p className="form-note">
-                {selected?.kind === 'historical' ? 'Historical observation selected. Saving creates a self-entered flown record with its source noted.' : 'Selected schedule result.'}
+                {manualId
+                  ? mode === 'track'
+                    ? 'Your manual record is ready. Save it as a planned trip so it appears on the Board.'
+                    : 'Your manual record is ready. Add it to your logbook as a flown flight.'
+                  : selected?.kind === 'historical'
+                    ? 'Historical observation selected. Saving creates a self-entered flown record with its source noted.'
+                    : 'Selected schedule result.'}
               </p>
-              <label style={{ display: 'flex', gap: 'var(--space-2xs)', alignItems: 'center', minHeight: 44 }}>
-                <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />
-                Follow live on the Board (position tracking when a provider reports it)
-              </label>
+              {mode === 'track' && (
+                <label style={{ display: 'flex', gap: 'var(--space-2xs)', alignItems: 'center', minHeight: 44 }}>
+                  <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />
+                  Follow live on the Board (position tracking when a provider reports it)
+                </label>
+              )}
               <div className="actions-row">
-                <button className="btn" type="button" disabled={relate.isPending || resolve.isPending} onClick={() => selected && void saveCandidate(selected)}>
-                  {relate.isPending || resolve.isPending ? 'Saving…' : 'Save flight'}
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={relate.isPending || resolve.isPending}
+                  onClick={() => {
+                    if (selected) void saveCandidate(selected)
+                    else if (manualId) void saveRelation(undefined, manualId, mode === 'track' ? 'planned' : 'flown')
+                  }}
+                >
+                  {relate.isPending || resolve.isPending ? 'Saving…' : mode === 'track' ? 'Save flight' : 'Add to logbook'}
                 </button>
               </div>
             </section>
           )}
 
-          <details className="data-panel add-flight-manual" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
+          <details id="manual-entry" className="data-panel add-flight-manual" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
             <summary>Enter flight details manually</summary>
-            <p className="form-note">Use this when there is no schedule provider or you are adding older travel.</p>
+            <p className="form-note">Use this when the flight is not in a provider or is older than provider coverage. The flight number is on your booking or boarding pass.</p>
             <ManualFlightForm
               initialCode={code}
               initialDeparture={departure}
@@ -331,6 +370,10 @@ export function AddFlightPage() {
               onCreated={async (createdManualId) => {
                 setManualId(createdManualId)
                 setSelected(null)
+                const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                window.requestAnimationFrame(() => {
+                  document.getElementById('save-flight')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+                })
               }}
               creating={createManual.isPending}
               submit={(payload) => createManual.mutateAsync(payload)}
@@ -343,13 +386,19 @@ export function AddFlightPage() {
   )
 }
 
-function AirportCombobox({ id, label, value, onChange, options }: {
+function AirportCombobox({ id, label, value, onChange }: {
   id: string
   label: string
   value: AirportSearchResult | null
   onChange: (value: AirportSearchResult | null) => void
-  options: AirportSearchResult[]
 }) {
+  const [query, setQuery] = useState('')
+  const debounced = useDebouncedValue(query)
+  const results = useQuery({
+    queryKey: ['airports', debounced],
+    queryFn: () => api.get<{ results: AirportSearchResult[] }>(`/api/v1/airports?q=${encodeURIComponent(debounced)}`).then((response) => response.results),
+    enabled: debounced.trim().length > 0,
+  })
   return (
     <Combobox
       id={id}
@@ -357,7 +406,9 @@ function AirportCombobox({ id, label, value, onChange, options }: {
       className="airport-combobox"
       value={value}
       onChange={onChange}
-      options={options}
+      options={results.data ?? []}
+      query={query}
+      onQueryChange={setQuery}
       getValueLabel={(airport) => `${airport.iata ?? airport.icao ?? ''} · ${airport.name}`}
       getSearchText={(airport) => [airport.iata, airport.icao, airport.name, airport.city, airport.country].filter(Boolean).join(' ')}
       renderOption={(airport) => (
@@ -373,13 +424,19 @@ function AirportCombobox({ id, label, value, onChange, options }: {
   )
 }
 
-function AirlineCombobox({ id, label, value, onChange, options }: {
+function AirlineCombobox({ id, label, value, onChange }: {
   id: string
   label: string
   value: AirlineSearchResult | null
   onChange: (value: AirlineSearchResult | null) => void
-  options: AirlineSearchResult[]
 }) {
+  const [query, setQuery] = useState('')
+  const debounced = useDebouncedValue(query)
+  const results = useQuery({
+    queryKey: ['airlines', debounced],
+    queryFn: () => api.get<{ results: AirlineSearchResult[] }>(`/api/v1/airlines?q=${encodeURIComponent(debounced)}`).then((response) => response.results),
+    enabled: debounced.trim().length > 0,
+  })
   return (
     <Combobox
       id={id}
@@ -387,7 +444,9 @@ function AirlineCombobox({ id, label, value, onChange, options }: {
       className="airline-combobox"
       value={value}
       onChange={onChange}
-      options={options}
+      options={results.data ?? []}
+      query={query}
+      onQueryChange={setQuery}
       getValueLabel={(airline) => `${airline.iata ?? airline.icao ?? ''} · ${airline.name}`}
       getSearchText={(airline) => [airline.iata, airline.icao, airline.name, airline.callsign, airline.country].filter(Boolean).join(' ')}
       renderOption={(airline) => (
@@ -428,15 +487,38 @@ function ManualFlightForm({
   const [aircraftType, setAircraftType] = useState('')
   const [error, setError] = useState<string | null>(null)
 
+  // Carry over whatever was typed in the search form when it changes, without
+  // re-applying it after the user clears a field in this form.
+  const appliedCode = useRef<string | null>(null)
+  const appliedDeparture = useRef<string | null>(null)
+  const appliedArrival = useRef<string | null>(null)
+  useEffect(() => {
+    if (!initialCode || appliedCode.current === initialCode) return
+    appliedCode.current = initialCode
+    setFlightNumber(initialCode)
+  }, [initialCode])
+  useEffect(() => {
+    if (!initialDeparture || appliedDeparture.current === initialDeparture.id) return
+    appliedDeparture.current = initialDeparture.id
+    setDepAirport(initialDeparture)
+  }, [initialDeparture])
+  useEffect(() => {
+    if (!initialArrival || appliedArrival.current === initialArrival.id) return
+    appliedArrival.current = initialArrival.id
+    setArrAirport(initialArrival)
+  }, [initialArrival])
+
+  const depDebounced = useDebouncedValue(depSearch)
+  const arrDebounced = useDebouncedValue(arrSearch)
   const depAirports = useQuery({
-    queryKey: ['airports', depSearch],
-    queryFn: () => api.get<{ results: AirportSearchResult[] }>(`/api/v1/airports?q=${encodeURIComponent(depSearch)}`).then((response) => response.results),
-    enabled: depSearch.length > 0,
+    queryKey: ['airports', depDebounced],
+    queryFn: () => api.get<{ results: AirportSearchResult[] }>(`/api/v1/airports?q=${encodeURIComponent(depDebounced)}`).then((response) => response.results),
+    enabled: depDebounced.trim().length > 0,
   })
   const arrAirports = useQuery({
-    queryKey: ['airports', arrSearch],
-    queryFn: () => api.get<{ results: AirportSearchResult[] }>(`/api/v1/airports?q=${encodeURIComponent(arrSearch)}`).then((response) => response.results),
-    enabled: arrSearch.length > 0,
+    queryKey: ['airports', arrDebounced],
+    queryFn: () => api.get<{ results: AirportSearchResult[] }>(`/api/v1/airports?q=${encodeURIComponent(arrDebounced)}`).then((response) => response.results),
+    enabled: arrDebounced.trim().length > 0,
   })
 
   async function onSubmit(event: FormEvent) {
@@ -472,7 +554,7 @@ function ManualFlightForm({
   return (
     <form className="manual-flight-form" onSubmit={(event) => void onSubmit(event)}>
       <p className="form-note" style={{ marginBottom: 'var(--space-s)' }}>
-        For flights no provider knows (or old flights). Times are airport local wall-clock; the server converts them using each airport's timezone.
+        Times are airport local wall-clock; the server converts them using each airport's timezone.
       </p>
       <div className="field">
         <label htmlFor="mf-code">Flight number (optional)</label>
@@ -500,11 +582,11 @@ function ManualFlightForm({
 
       <div className="manual-flight-fields">
         <div className="field">
-          <label htmlFor="dep-time">Departure (local at departure airport)</label>
+          <label htmlFor="dep-time">Departure (airport local)</label>
           <input id="dep-time" className="input" type="datetime-local" required value={depLocal} onChange={(event) => setDepLocal(event.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="arr-time">Arrival (local at arrival airport)</label>
+          <label htmlFor="arr-time">Arrival (airport local)</label>
           <input id="arr-time" className="input" type="datetime-local" required value={arrLocal} onChange={(event) => setArrLocal(event.target.value)} />
         </div>
         <div className="field">
@@ -517,7 +599,7 @@ function ManualFlightForm({
           {error}
         </p>
       )}
-      <button className="btn" type="submit" disabled={creating}>
+      <button className="btn-outline" type="submit" disabled={creating}>
         {creating ? 'Creating…' : 'Create flight record'}
       </button>
     </form>

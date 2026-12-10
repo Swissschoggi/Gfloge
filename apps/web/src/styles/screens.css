@@ -585,6 +585,12 @@
   gap: var(--space-xs);
 }
 
+.add-flight-provider-note { margin: 0 0 var(--space-s); max-width: 62ch; }
+.add-flight-manual-link { margin-top: var(--space-s); }
+.flight-search-empty { display: grid; justify-items: start; gap: var(--space-s); margin-top: var(--space-s); }
+.flight-search-empty .form-note { margin: 0; }
+#manual-entry, #save-flight { scroll-margin-top: calc(var(--nav-h) + var(--space-l)); }
+
 /* Segmented control: one pill, sliding indicator, no second blue button. */
 .segmented {
   position: relative;
@@ -723,6 +729,8 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-s);
 }
+.manual-flight-fields > .field { min-width: 0; }
+.manual-flight-fields .input { min-width: 0; }
 
 .flight-search-results {
   display: grid;
