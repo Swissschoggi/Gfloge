@@ -10,6 +10,10 @@ import {
   trips,
   userFlights,
   refCountries,
+  users,
+  shareLinks,
+  calendarFeeds,
+  pushSubscriptions,
 } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
 import {
@@ -647,8 +651,75 @@ export function registerDomainRoutes(app: FastifyInstance): void {
     return stats
   })
 
-  app.get('/api/v1/export/logbook.csv', async (req, reply) => {
+  // Full personal-data export. Deliberately scoped to the signed-in account:
+  // no other users' rows, no provider credentials and no hashed tokens.
+  app.get('/api/v1/export/account.json', async (req, reply) => {
     const userId = requireUser(req).id
+    const [items, accountRows, tripRows, shareRows, calendarRows, pushRows] = await Promise.all([
+      buildUserFlightItems(db, userId),
+      db
+        .select({
+          email: users.email,
+          displayName: users.displayName,
+          role: users.role,
+          createdAt: users.createdAt,
+          units: users.units,
+          timezoneDisplay: users.timezoneDisplay,
+          themeOverride: users.themeOverride,
+          notificationPrefs: users.notificationPrefs,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1),
+      db.select().from(trips).where(eq(trips.userId, userId)),
+      db
+        .select({
+          id: shareLinks.id,
+          resourceType: shareLinks.resourceType,
+          resourceId: shareLinks.resourceId,
+          createdAt: shareLinks.createdAt,
+          revokedAt: shareLinks.revokedAt,
+          expiresAt: shareLinks.expiresAt,
+        })
+        .from(shareLinks)
+        .where(eq(shareLinks.userId, userId)),
+      db
+        .select({ id: calendarFeeds.id, createdAt: calendarFeeds.createdAt, revokedAt: calendarFeeds.revokedAt })
+        .from(calendarFeeds)
+        .where(eq(calendarFeeds.userId, userId)),
+      db
+        .select({
+          id: pushSubscriptions.id,
+          userAgent: pushSubscriptions.userAgent,
+          createdAt: pushSubscriptions.createdAt,
+          lastUsedAt: pushSubscriptions.lastUsedAt,
+        })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, userId)),
+    ])
+    const account = accountRows[0]
+    if (!account) return reply.code(404).send({ error: { code: 'not_found', message: 'Account not found.' } })
+    reply.header('content-type', 'application/json; charset=utf-8')
+    reply.header('content-disposition', `attachment; filename="gfloge-account-${new Date().toISOString().slice(0, 10)}.json"`)
+    return {
+      exportedAt: new Date().toISOString(),
+      format: 'gfloge.account.v1',
+      account: { email: account.email, displayName: account.displayName, role: account.role, createdAt: account.createdAt },
+      preferences: {
+        units: account.units,
+        timezoneDisplay: account.timezoneDisplay,
+        themeOverride: account.themeOverride,
+        notificationPrefs: account.notificationPrefs,
+      },
+      flights: items,
+      trips: tripRows,
+      shareLinks: shareRows,
+      calendarFeeds: calendarRows,
+      pushDevices: pushRows,
+    }
+  })
+
+  app.get('/api/v1/export/logbook.csv', async (req, reply) => {    const userId = requireUser(req).id
     const items = await buildUserFlightItems(db, userId)
     const flown = items
       .filter((it) => it.role === 'logged' && it.loggedState === 'flown')

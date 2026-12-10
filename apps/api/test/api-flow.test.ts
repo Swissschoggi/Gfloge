@@ -130,6 +130,27 @@ test('push devices are listed per account and revocation is owner-only', { skip:
   assert.equal((after.json() as { subscriptions: Array<{ endpoint: string }> }).subscriptions.some((row) => row.endpoint === endpoint), false)
 })
 
+test('account export contains only the requesting user and no secrets', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const marta = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+
+  const res = await app.inject({ method: 'GET', url: '/api/v1/export/account.json', headers: { cookie: marta } })
+  assert.equal(res.statusCode, 200)
+  assert.match(res.headers['content-disposition'] as string, /attachment/)
+  const body = res.json() as Record<string, unknown> & { account: { email: string }; flights: unknown[] }
+  assert.equal(body.format, 'gfloge.account.v1')
+  assert.ok(body.account.email.includes('marta@'))
+  assert.ok(Array.isArray(body.flights))
+  const serialized = JSON.stringify(body)
+  assert.equal(serialized.includes('passwordHash'), false, 'export must not include password hashes')
+  assert.equal(serialized.includes('tokenHash'), false, 'export must not include hashed share or calendar tokens')
+  assert.equal(serialized.includes('admin@gfloge.demo'), false, 'export must not include other accounts')
+
+  const anonymous = await app.inject({ method: 'GET', url: '/api/v1/export/account.json' })
+  assert.equal(anonymous.statusCode, 401)
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

@@ -434,7 +434,11 @@ function DeleteAccount({ onDelete, pending }: { onDelete: (password: string) => 
     <section className="data-panel">
       <h2 className="data-panel__title">Privacy and account</h2>
       <p className="form-note">Deleting your account permanently removes your personal logbook, notes, follows, and trips. The instance owner still has host-level database access.</p>
+      <p className="form-note">Download a complete JSON copy of your account first. The export stays available until the account is deleted.</p>
       <div className="actions-row" style={{ marginTop: 0 }}>
+        <a className="btn-outline" href="/api/v1/export/account.json" download>
+          Download all my data
+        </a>
         <button className="btn-outline btn-outline--danger" type="button" onClick={() => dialogRef.current?.showModal()}>
           Delete account
         </button>
@@ -443,6 +447,7 @@ function DeleteAccount({ onDelete, pending }: { onDelete: (password: string) => 
         <form onSubmit={submit}>
           <h2 id="delete-account-title">Delete your account?</h2>
           <p>This cannot be undone. Confirm with your password to delete your logbook, notes, follows and trips.</p>
+          <p><a href="/api/v1/export/account.json" download>Download my data first</a> if you want a copy.</p>
           <div className="field">
             <label htmlFor="delete-password">Password</label>
             <input id="delete-password" className="input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
