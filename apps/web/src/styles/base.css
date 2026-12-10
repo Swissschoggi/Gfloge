@@ -2,6 +2,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend { padding: 0; }
 html { height: 100%; -webkit-text-size-adjust: 100%; scroll-padding-top: 5.5rem; background: var(--bg); }
 
 body {
@@ -81,6 +83,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 .btn-outline { background: transparent; color: var(--ink); border-color: color-mix(in srgb, var(--ink) 40%, transparent); }
 .btn-outline:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--ink); }
+
+.btn-outline--danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.btn-outline--danger:hover { background: color-mix(in srgb, var(--danger) 8%, transparent); border-color: var(--danger); }
 
 .btn-ghost { background: transparent; color: var(--ink-2); padding-inline: 1rem; }
 .btn-ghost:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
