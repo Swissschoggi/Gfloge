@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { WheelEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   geoCentroid,
@@ -172,6 +171,8 @@ export function AtlasSurface({
   const dragRef = useRef<{ x: number; y: number; viewX: number; viewY: number } | null>(null)
   const didMoved = useRef(false)
   const framedFor = useRef<string | null>(null)
+  const scaleRef = useRef(INITIAL_VIEW.scale)
+  const zoomAtRef = useRef<(factor: number, clientX?: number, clientY?: number) => void>(() => {})
 
   const projection = useMemo(() => {
     if (!world.data) return null
@@ -311,6 +312,32 @@ export function AtlasSurface({
     setView((current) => clampView({ ...current, x: current.x + dx, y: current.y + dy }))
   }
 
+  zoomAtRef.current = zoomAt
+  useEffect(() => {
+    scaleRef.current = view.scale
+  }, [view.scale])
+
+  // React's onWheel is registered passively at the root, so preventDefault()
+  // there does not stop page scrolling. Attach a native non-passive listener
+  // to the SVG once it is mounted (world data loaded).
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    function handleWheel(event: globalThis.WheelEvent) {
+      // Normalise line/page deltas so trackpads and mice feel similar.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? HEIGHT : 1
+      const delta = Math.max(-120, Math.min(120, event.deltaY * unit))
+      if (delta === 0) return
+      // At either end of the range, let the page scroll instead of trapping it.
+      if (delta > 0 && scaleRef.current <= 1.0001) return
+      if (delta < 0 && scaleRef.current >= 7.9999) return
+      event.preventDefault()
+      zoomAtRef.current(Math.exp(-delta * 0.0015), event.clientX, event.clientY)
+    }
+    svg.addEventListener('wheel', handleWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', handleWheel)
+  }, [world.data])
+
   function centerRoute() {
     if (!selectedRoute || !projection) return
     const midpoint = geoInterpolate(
@@ -319,11 +346,6 @@ export function AtlasSurface({
     )(0.5)
     const next = viewCenteredOn(midpoint[0], midpoint[1], 2.25)
     if (next) setView(next)
-  }
-
-  function onWheel(event: WheelEvent<SVGSVGElement>) {
-    event.preventDefault()
-    zoomAt(event.deltaY < 0 ? 1.18 : 1 / 1.18, event.clientX, event.clientY)
   }
 
   function selectRoute(id: string) {
@@ -380,7 +402,6 @@ export function AtlasSurface({
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             role="img"
             aria-labelledby="atlas-title atlas-description"
-            onWheel={onWheel}
             onPointerDown={(event) => {
               if (event.button !== 0) return
               const [x, y] = svgPoint(event.clientX, event.clientY)
