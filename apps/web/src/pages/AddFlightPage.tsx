@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse } from '@gfloge/shared'
 import { api } from '../api/client'
+import { Combobox } from '../components/Combobox'
 // StatusBadge intentionally omitted; candidate evidence labels carry source confidence.
 
 type Mode = 'track' | 'log'
@@ -160,30 +161,30 @@ export function AddFlightPage() {
               <label htmlFor="departure">Departure airport</label>
               <AirportCombobox
                 id="departure"
+                label="Departure airport"
                 value={departure}
                 onChange={setDeparture}
                 options={airports.data?.results ?? []}
-                query={departure ? `${departure.iata ?? departure.icao ?? ''} · ${departure.name}` : ''}
               />
             </div>
             <div className="field">
               <label htmlFor="arrival">Arrival airport</label>
               <AirportCombobox
                 id="arrival"
+                label="Arrival airport"
                 value={arrival}
                 onChange={setArrival}
                 options={airports.data?.results ?? []}
-                query={arrival ? `${arrival.iata ?? arrival.icao ?? ''} · ${arrival.name}` : ''}
               />
             </div>
             <div className="field">
               <label htmlFor="airline">Airline</label>
               <AirlineCombobox
                 id="airline"
+                label="Airline"
                 value={airline}
                 onChange={setAirline}
                 options={airlines.data?.results ?? []}
-                query={airline ? `${airline.iata ?? airline.icao ?? ''} · ${airline.name}` : ''}
               />
             </div>
             <div className="field">
@@ -309,225 +310,63 @@ export function AddFlightPage() {
   )
 }
 
-function AirportCombobox({
-  id,
-  value,
-  onChange,
-  options,
-  query,
-}: {
+function AirportCombobox({ id, label, value, onChange, options }: {
   id: string
+  label: string
   value: AirportSearchResult | null
   onChange: (value: AirportSearchResult | null) => void
   options: AirportSearchResult[]
-  query: string
 }) {
-  const [search, setSearch] = useState(query)
-  const [highlightedIndex, setHighlightedIndex] = useState(0)
-  const listRef = useRef<HTMLUListElement>(null)
-
-  const filtered = options.filter((option) => {
-    const haystack = `${option.iata ?? ''} ${option.icao ?? ''} ${option.name} ${option.city ?? ''} ${option.country ?? ''}`.toLowerCase()
-    return haystack.includes(search.toLowerCase())
-  }).slice(0, 20)
-
-  useEffect(() => {
-    setHighlightedIndex(0)
-  }, [search])
-
-  function selectOption(option: AirportSearchResult) {
-    onChange(option)
-    setSearch('')
-    setHighlightedIndex(0)
-  }
-
-  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (filtered.length === 0) return
-    switch (event.key) {
-      case 'ArrowDown':
-        event.preventDefault()
-        setHighlightedIndex((current) => Math.min(current + 1, filtered.length - 1))
-        break
-      case 'ArrowUp':
-        event.preventDefault()
-        setHighlightedIndex((current) => Math.max(current - 1, 0))
-        break
-      case 'Enter':
-        if (filtered[highlightedIndex]) {
-          event.preventDefault()
-          selectOption(filtered[highlightedIndex])
-        }
-        break
-      case 'Escape':
-        event.preventDefault()
-        setSearch('')
-        onChange(null)
-        break
-    }
-  }
-
-  useEffect(() => {
-    if (listRef.current && highlightedIndex >= 0) {
-      const item = listRef.current.children[highlightedIndex] as HTMLElement | undefined
-      item?.scrollIntoView({ block: 'nearest' })
-    }
-  }, [highlightedIndex])
-
-  const showList = !value && search.length > 0 && filtered.length > 0
-
   return (
-    <div className="airport-combobox">
-      <input
-        id={id}
-        className="input"
-        role="combobox"
-        aria-expanded={showList}
-        aria-controls={`${id}-listbox`}
-        aria-activedescendant={showList ? `${id}-option-${highlightedIndex}` : undefined}
-        aria-autocomplete="list"
-        value={value ? `${value.iata ?? value.icao ?? ''} · ${value.name}` : search}
-        onChange={(event) => {
-          setSearch(event.target.value)
-          onChange(null)
-        }}
-        onKeyDown={handleKeyDown}
-        placeholder="IATA, ICAO, city or airport name"
-      />
-      {showList && (
-        <ul ref={listRef} id={`${id}-listbox`} className="combobox-list" role="listbox" aria-label={`${id} airport options`}>
-          {filtered.map((option, index) => (
-            <li key={option.id} id={`${id}-option-${index}`} role="option" aria-selected={index === highlightedIndex}>
-              <button
-                type="button"
-                className={index === highlightedIndex ? 'combobox-option--highlighted' : undefined}
-                onClick={() => selectOption(option)}
-                onMouseEnter={() => setHighlightedIndex(index)}
-              >
-                <span>{option.iata ?? option.icao ?? '—'}</span>
-                <span>{option.name}</span>
-                <small>{[option.city, option.country].filter(Boolean).join(' · ')}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
+    <Combobox
+      id={id}
+      label={label}
+      className="airport-combobox"
+      value={value}
+      onChange={onChange}
+      options={options}
+      getValueLabel={(airport) => `${airport.iata ?? airport.icao ?? ''} · ${airport.name}`}
+      getSearchText={(airport) => [airport.iata, airport.icao, airport.name, airport.city, airport.country].filter(Boolean).join(' ')}
+      renderOption={(airport) => (
+        <>
+          <span>{airport.iata ?? airport.icao ?? '—'}</span>
+          <span>{airport.name}</span>
+          <small>{[airport.city, airport.country].filter(Boolean).join(' · ')}</small>
+        </>
       )}
-      {value && (
-        <button type="button" className="quietlink" onClick={() => { onChange(null); setSearch('') }}>
-          Clear airport
-        </button>
-      )}
-    </div>
+      placeholder="IATA, ICAO, city or airport name"
+      clearLabel="Clear airport"
+    />
   )
 }
 
-function AirlineCombobox({
-  id,
-  value,
-  onChange,
-  options,
-  query,
-}: {
+function AirlineCombobox({ id, label, value, onChange, options }: {
   id: string
+  label: string
   value: AirlineSearchResult | null
   onChange: (value: AirlineSearchResult | null) => void
   options: AirlineSearchResult[]
-  query: string
 }) {
-  const [search, setSearch] = useState(query)
-  const [highlightedIndex, setHighlightedIndex] = useState(0)
-  const listRef = useRef<HTMLUListElement>(null)
-
-  const filtered = options.filter((option) => {
-    const haystack = `${option.iata ?? ''} ${option.icao ?? ''} ${option.name} ${option.callsign ?? ''} ${option.country ?? ''}`.toLowerCase()
-    return haystack.includes(search.toLowerCase())
-  }).slice(0, 20)
-
-  useEffect(() => {
-    setHighlightedIndex(0)
-  }, [search])
-
-  function selectOption(option: AirlineSearchResult) {
-    onChange(option)
-    setSearch('')
-    setHighlightedIndex(0)
-  }
-
-  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (filtered.length === 0) return
-    switch (event.key) {
-      case 'ArrowDown':
-        event.preventDefault()
-        setHighlightedIndex((current) => Math.min(current + 1, filtered.length - 1))
-        break
-      case 'ArrowUp':
-        event.preventDefault()
-        setHighlightedIndex((current) => Math.max(current - 1, 0))
-        break
-      case 'Enter':
-        if (filtered[highlightedIndex]) {
-          event.preventDefault()
-          selectOption(filtered[highlightedIndex])
-        }
-        break
-      case 'Escape':
-        event.preventDefault()
-        setSearch('')
-        onChange(null)
-        break
-    }
-  }
-
-  useEffect(() => {
-    if (listRef.current && highlightedIndex >= 0) {
-      const item = listRef.current.children[highlightedIndex] as HTMLElement | undefined
-      item?.scrollIntoView({ block: 'nearest' })
-    }
-  }, [highlightedIndex])
-
-  const showList = !value && search.length > 0 && filtered.length > 0
-
   return (
-    <div className="airline-combobox">
-      <input
-        id={id}
-        className="input"
-        role="combobox"
-        aria-expanded={showList}
-        aria-controls={`${id}-listbox`}
-        aria-activedescendant={showList ? `${id}-option-${highlightedIndex}` : undefined}
-        aria-autocomplete="list"
-        value={value ? `${value.iata ?? value.icao ?? ''} · ${value.name}` : search}
-        onChange={(event) => {
-          setSearch(event.target.value)
-          onChange(null)
-        }}
-        onKeyDown={handleKeyDown}
-        placeholder="IATA, ICAO or airline name"
-      />
-      {showList && (
-        <ul ref={listRef} id={`${id}-listbox`} className="combobox-list" role="listbox" aria-label={`${id} airline options`}>
-          {filtered.map((option, index) => (
-            <li key={option.id} id={`${id}-option-${index}`} role="option" aria-selected={index === highlightedIndex}>
-              <button
-                type="button"
-                className={index === highlightedIndex ? 'combobox-option--highlighted' : undefined}
-                onClick={() => selectOption(option)}
-                onMouseEnter={() => setHighlightedIndex(index)}
-              >
-                <span>{option.iata ?? option.icao ?? '—'}</span>
-                <span>{option.name}</span>
-                <small>{[option.callsign, option.country].filter(Boolean).join(' · ')}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
+    <Combobox
+      id={id}
+      label={label}
+      className="airline-combobox"
+      value={value}
+      onChange={onChange}
+      options={options}
+      getValueLabel={(airline) => `${airline.iata ?? airline.icao ?? ''} · ${airline.name}`}
+      getSearchText={(airline) => [airline.iata, airline.icao, airline.name, airline.callsign, airline.country].filter(Boolean).join(' ')}
+      renderOption={(airline) => (
+        <>
+          <span>{airline.iata ?? airline.icao ?? '—'}</span>
+          <span>{airline.name}</span>
+          <small>{[airline.callsign, airline.country].filter(Boolean).join(' · ')}</small>
+        </>
       )}
-      {value && (
-        <button type="button" className="quietlink" onClick={() => { onChange(null); setSearch('') }}>
-          Clear airline
-        </button>
-      )}
-    </div>
+      placeholder="IATA, ICAO or airline name"
+      clearLabel="Clear airline"
+    />
   )
 }
 
@@ -615,7 +454,6 @@ function ManualFlightForm({
         selected={depAirport}
         setSelected={setDepAirport}
         options={depAirports.data ?? []}
-        valueLabel={depAirport ? `${depAirport.iata ?? depAirport.icao ?? ''} · ${depAirport.name}` : ''}
       />
       <AirportPicker
         id="arr"
@@ -625,7 +463,6 @@ function ManualFlightForm({
         selected={arrAirport}
         setSelected={setArrAirport}
         options={arrAirports.data ?? []}
-        valueLabel={arrAirport ? `${arrAirport.iata ?? arrAirport.icao ?? ''} · ${arrAirport.name}` : ''}
       />
 
       <div className="manual-flight-fields">
@@ -662,7 +499,6 @@ function AirportPicker({
   selected,
   setSelected,
   options,
-  valueLabel,
 }: {
   id: string
   label: string
@@ -671,25 +507,30 @@ function AirportPicker({
   selected: AirportSearchResult | null
   setSelected: (value: AirportSearchResult | null) => void
   options: AirportSearchResult[]
-  valueLabel: string
 }) {
   return (
     <fieldset className="airport-picker">
       <legend>{label}</legend>
-      <input id={`${id}-search`} className="input" value={selected ? valueLabel : query} onChange={(event) => { setQuery(event.target.value); setSelected(null) }} placeholder="City, airport name or IATA/ICAO code" />
-      {options.length > 0 && !selected && (
-        <ul className="combobox-list" role="listbox" aria-label={`${label} options`}>
-          {options.map((airport) => (
-            <li key={airport.id}>
-              <button type="button" role="option" aria-selected={false} onClick={() => { setSelected(airport); setQuery('') }}>
-                <span>{airport.iata ?? airport.icao ?? '—'}</span>
-                <span>{airport.name}</span>
-                <small>{[airport.city, airport.country].filter(Boolean).join(' · ')}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Combobox
+        id={`${id}-search`}
+        label={label}
+        value={selected}
+        onChange={setSelected}
+        options={options}
+        query={query}
+        onQueryChange={setQuery}
+        getValueLabel={(airport) => `${airport.iata ?? airport.icao ?? ''} · ${airport.name}`}
+        getSearchText={(airport) => [airport.iata, airport.icao, airport.name, airport.city, airport.country].filter(Boolean).join(' ')}
+        renderOption={(airport) => (
+          <>
+            <span>{airport.iata ?? airport.icao ?? '—'}</span>
+            <span>{airport.name}</span>
+            <small>{[airport.city, airport.country].filter(Boolean).join(' · ')}</small>
+          </>
+        )}
+        placeholder="City, airport name or IATA/ICAO code"
+        clearLabel="Clear airport"
+      />
       {selected && <p className="form-note">Selected {selected.iata ?? selected.icao}.</p>}
     </fieldset>
   )

@@ -831,7 +831,7 @@
   border: 0;
 }
 
-.combobox-list button {
+.combobox-list [role="option"] {
   display: grid;
   grid-template-columns: 3.5rem minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-s);
@@ -841,28 +841,32 @@
   padding: var(--space-xs) var(--space-s);
   text-align: left;
   border-radius: var(--radius-input);
+  cursor: pointer;
 }
 
-.combobox-list button span:first-child {
+.combobox-list [role="option"] span:first-child {
   font-weight: 700;
 }
 
-.combobox-list button small {
+.combobox-list [role="option"] small {
   color: var(--ink-3);
   font-size: var(--step--2);
 }
 
-.combobox-list li[aria-selected="true"]>button,
-.combobox-option--highlighted {
+.combobox-list li[aria-selected="true"] {
   background: var(--surface-2);
 }
 
 .airport-combobox,
 .airline-combobox,
+.country-combobox,
 .airport-picker {
   display: grid;
   gap: var(--space-xs);
 }
+
+.country-combobox { position: relative; }
+.country-combobox .combobox-list { position: absolute; top: 100%; z-index: var(--z-popover); width: min(30rem, 100%); }
 
 .airport-picker {
   margin: 0 0 var(--space-m);

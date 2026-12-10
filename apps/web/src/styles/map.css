@@ -86,3 +86,10 @@
 .atlas-search .searchfield input::placeholder { color: var(--ink-3); }
 .atlas-search .searchfield input:focus { background: var(--surface); color: var(--ink); }
 .atlas-search__results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; width: auto; max-height: 14rem; }
+.atlas-search__results button {
+  display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: var(--space-s); align-items: center;
+  width: 100%; min-height: 44px; padding: var(--space-xs) var(--space-s); text-align: left;
+  border-radius: var(--radius-input);
+}
+.atlas-search__results button span:first-child { font-weight: 700; }
+.atlas-search__results button small { color: var(--ink-3); font-size: var(--step--2); }

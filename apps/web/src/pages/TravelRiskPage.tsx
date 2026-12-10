@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { Combobox } from '../components/Combobox'
 import type { BoardPayload } from '@gfloge/shared'
 
 type Country = { alpha2: string; alpha3: string | null; name: string }
@@ -18,7 +19,6 @@ export function TravelRiskPage() {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Country | null>(null)
   const [submitted, setSubmitted] = useState<string>(() => localStorage.getItem('gfloge-last-country') ?? 'USA')
-  const [showResults, setShowResults] = useState(false)
 
   const countries = useQuery({
     queryKey: ['countries', query],
@@ -85,30 +85,31 @@ export function TravelRiskPage() {
         </div>
       )}
 
-      <div className="field" style={{ marginBottom: 'var(--space-m)', position: 'relative' }}>
-        <label htmlFor="tr-country">Country</label>
-        <input
+      <div style={{ marginBottom: 'var(--space-m)' }}>
+        <Combobox
           id="tr-country"
-          className="input"
-          value={selected ? `${flagEmoji(selected.alpha2)} ${selected.name}` : query}
-          onChange={(e) => { setQuery(e.target.value); setSelected(null); setShowResults(true) }}
-          onFocus={() => setShowResults(true)}
-          onBlur={() => setTimeout(() => setShowResults(false), 150)}
+          label="Country"
+          className="country-combobox"
+          value={selected ? { ...selected, id: selected.alpha2 } : null}
+          onChange={(country) => {
+            setSelected(country ? { alpha2: country.alpha2, alpha3: country.alpha3, name: country.name } : null)
+            if (country) submit(country.alpha2)
+          }}
+          options={(countries.data ?? []).map((country) => ({ ...country, id: country.alpha2 }))}
+          query={query}
+          onQueryChange={setQuery}
+          getValueLabel={(country) => `${flagEmoji(country.alpha2)} ${country.name}`}
+          getSearchText={(country) => `${country.name} ${country.alpha2} ${country.alpha3 ?? ''}`}
+          renderOption={(country) => (
+            <>
+              <span>{flagEmoji(country.alpha2)}</span>
+              <span>{country.name}</span>
+              <small>{country.alpha2} {country.alpha3 ?? ''}</small>
+            </>
+          )}
           placeholder="Search country…"
+          clearLabel="Clear country"
         />
-        {showResults && query.trim().length > 0 && (countries.data?.length ?? 0) > 0 && (
-          <ul className="combobox-list" role="listbox" style={{ position: 'absolute', zIndex: 5, width: '100%' }}>
-            {(countries.data ?? []).map((c) => (
-              <li key={c.alpha2}>
-                <button type="button" role="option" aria-selected={false} onClick={() => { setSelected(c); setQuery(''); setShowResults(false); submit(c.alpha2) }}>
-                  <span>{flagEmoji(c.alpha2)}</span>
-                  <span>{c.name}</span>
-                  <small>{c.alpha2} {c.alpha3 ?? ''}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
 
       {risk.isPending && <div className="skeleton skeleton-card" aria-busy="true" />}

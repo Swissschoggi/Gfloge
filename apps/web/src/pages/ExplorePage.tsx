@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AirportSearchResult, FlightDiscoveryOffer, FlightDiscoveryResult } from '@gfloge/shared'
 import { api } from '../api/client'
+import { Combobox } from '../components/Combobox'
 
 type SortKey = 'price' | 'duration' | 'departure'
 
@@ -63,33 +64,26 @@ function AirportAutocomplete({
   return (
     <fieldset className="airport-picker">
       <legend>{label}</legend>
-      <input
-        className="input"
-        value={selected ? `${selected.iata ?? selected.icao ?? ''} · ${selected.name}` : query}
-        onChange={(event) => {
-          setQuery(event.target.value)
-          onSelect(null)
-        }}
+      <Combobox
+        id={`explore-airport-${label.toLowerCase().replace(/\s+/g, '-')}`}
+        label={label}
+        value={selected}
+        onChange={onSelect}
+        options={results.data ?? []}
+        query={query}
+        onQueryChange={setQuery}
+        getValueLabel={(airport) => `${airport.iata ?? airport.icao ?? ''} · ${airport.name}`}
+        getSearchText={(airport) => [airport.iata, airport.icao, airport.name, airport.city, airport.country].filter(Boolean).join(' ')}
+        renderOption={(airport) => (
+          <>
+            <span>{airport.iata ?? airport.icao ?? '—'}</span>
+            <span>{airport.name}</span>
+            <small>{[airport.city, airport.country].filter(Boolean).join(' · ')}</small>
+          </>
+        )}
         placeholder="City, airport name or IATA/ICAO code"
+        clearLabel="Clear"
       />
-      {!selected && (results.data?.length ?? 0) > 0 && (
-        <ul className="combobox-list" role="listbox" aria-label={`${label} options`}>
-          {(results.data ?? []).slice(0, 12).map((airport) => (
-            <li key={airport.id}>
-              <button type="button" role="option" aria-selected={false} onClick={() => { onSelect(airport); setQuery('') }}>
-                <span>{airport.iata ?? airport.icao ?? '—'}</span>
-                <span>{airport.name}</span>
-                <small>{[airport.city, airport.country].filter(Boolean).join(' · ')}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {selected && (
-        <button type="button" className="quietlink" onClick={() => { onSelect(null); setQuery('') }}>
-          Clear
-        </button>
-      )}
     </fieldset>
   )
 }
