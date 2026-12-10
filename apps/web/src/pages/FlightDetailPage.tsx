@@ -1,8 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CABIN_CLASSES, type AlertsPayload, type Cabin, type FlightRead, type PositionData } from '@gfloge/shared'
+import { CABIN_CLASSES, localToUtc, toLocalIso, type AirportSearchResult, type AlertsPayload, type Cabin, type FlightRead, type PositionData } from '@gfloge/shared'
 import { api } from '../api/client'
+import { AirportCombobox } from '../components/AirportCombobox'
 import { formatDate, formatDistance, formatDuration, formatLocal, sameUtcDay } from '../format'
 import { ConditionChip, StatusBadge } from '../components/StatusPresentation'
 import { TrackMap } from '../components/TrackMap'
@@ -24,7 +25,8 @@ export function FlightDetailPage() {
   })
   const isManual = flightId.startsWith('manual:')
   const manualId = isManual ? flightId.slice(7) : null
-  const [editing, setEditing] = useState(false)
+  const editDialogRef = useRef<HTMLDialogElement>(null)
+  const [editSession, setEditSession] = useState(0)
   const [shareToken, setShareToken] = useState<string | null>(null)
   const [shareError, setShareError] = useState<string | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
@@ -33,7 +35,7 @@ export function FlightDetailPage() {
     mutationFn: (payload: Record<string, unknown>) => api.patch<{ flight: FlightRead }>(`/api/v1/manual-flights/${manualId}`, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['flight', flightId] })
-      setEditing(false)
+      editDialogRef.current?.close()
       setEditError(null)
     },
     onError: (cause) => setEditError(cause instanceof Error ? cause.message : 'Could not save changes'),
@@ -176,8 +178,8 @@ export function FlightDetailPage() {
         <aside className="dossier__info flight-detail-facts" aria-label="Flight details and actions">
            {isManual && (
              <div className="actions-row" style={{ marginBottom: 'var(--space-s)' }}>
-               <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
-                 {editing ? 'Close editor' : 'Edit flight'}
+               <button type="button" className="btn-outline" onClick={() => { setEditError(null); setEditSession((value) => value + 1); editDialogRef.current?.showModal() }}>
+                 Edit flight details
                </button>
              </div>
            )}
@@ -318,11 +320,26 @@ export function FlightDetailPage() {
           )}
         </aside>
       </div>
-      {isManual && editing && (
-        <section className="data-panel" style={{ marginTop: 'var(--space-m)' }}>
-          <h2 className="data-panel__title">Edit flight</h2>
-          <ManualEditForm flight={f} onSave={(payload) => updateFlight.mutate(payload)} saving={updateFlight.isPending} error={editError} />
-        </section>
+      {isManual && (
+        <dialog
+          ref={editDialogRef}
+          className="confirm-dialog flight-edit-dialog"
+          aria-labelledby="edit-flight-title"
+          onClose={() => setEditError(null)}
+        >
+          <h2 id="edit-flight-title">Edit {f.flightCode}</h2>
+          <p className="form-note" style={{ marginBottom: 'var(--space-m)' }}>
+            This edits the flight itself. Seat, note and rating are part of your logbook record.
+          </p>
+          <ManualEditForm
+            key={editSession}
+            flight={f}
+            onSave={(payload) => updateFlight.mutate(payload)}
+            onCancel={() => editDialogRef.current?.close()}
+            saving={updateFlight.isPending}
+            error={editError}
+          />
+        </dialog>
       )}
       {relation.data && (
         <section className="data-panel" style={{ marginTop: 'var(--space-m)' }}>
@@ -545,7 +562,7 @@ function LogEditor({
   )
 }
 
-function toLocalInput(iso: string | null | undefined): string {
+function deviceLocalInput(iso: string | null | undefined): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
@@ -553,147 +570,247 @@ function toLocalInput(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function ManualEditForm({ flight, onSave, saving, error }: { flight: FlightRead; onSave: (payload: Record<string, unknown>) => void; saving: boolean; error: string | null }) {
+/** An instant as the wall clock at the airport, which is what the edit form and API use. */
+function airportLocalInput(iso: string | null | undefined, tz: string | null): string {
+  if (!iso) return ''
+  if (!tz) return deviceLocalInput(iso)
+  try {
+    return toLocalIso(new Date(iso), tz)
+  } catch {
+    return deviceLocalInput(iso)
+  }
+}
+
+/** Airport wall clock back to a UTC instant for the operational timestamp fields. */
+function airportLocalIso(local: string, tz: string | null): string | null {
+  if (!local) return null
+  if (!tz) {
+    const d = new Date(local)
+    return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  }
+  try {
+    return localToUtc(local, tz).toISOString()
+  } catch {
+    return null
+  }
+}
+
+function editableAirport(info: FlightRead['departure']): AirportSearchResult {
+  return { ...info, source: 'manual-record', creatable: true }
+}
+
+function ManualEditForm({
+  flight,
+  onSave,
+  onCancel,
+  saving,
+  error,
+}: {
+  flight: FlightRead
+  onSave: (payload: Record<string, unknown>) => void
+  onCancel: () => void
+  saving: boolean
+  error: string | null
+}) {
   const [flightNumber, setFlightNumber] = useState(flight.flightCode === 'Recorded flight' ? '' : flight.flightCode)
-  const [depCode, setDepCode] = useState(flight.departure?.iata ?? flight.departure?.icao ?? '')
-  const [arrCode, setArrCode] = useState(flight.arrival?.iata ?? flight.arrival?.icao ?? '')
-  const [depLocal, setDepLocal] = useState(toLocalInput(flight.scheduledDeparture))
-  const [arrLocal, setArrLocal] = useState(toLocalInput(flight.scheduledArrival))
+  const [departure, setDeparture] = useState<AirportSearchResult | null>(() => editableAirport(flight.departure))
+  const [arrival, setArrival] = useState<AirportSearchResult | null>(() => editableAirport(flight.arrival))
+  const [depLocal, setDepLocal] = useState(() => airportLocalInput(flight.scheduledDeparture, flight.departure.tz))
+  const [arrLocal, setArrLocal] = useState(() => airportLocalInput(flight.scheduledArrival, flight.arrival.tz))
+  const [aircraftType, setAircraftType] = useState(flight.aircraft?.icaoType ?? '')
+  const [registration, setRegistration] = useState(flight.aircraft?.registration ?? '')
   const [depTerminal, setDepTerminal] = useState(flight.depTerminal ?? '')
   const [depGate, setDepGate] = useState(flight.depGate ?? '')
   const [arrTerminal, setArrTerminal] = useState(flight.arrTerminal ?? '')
   const [arrGate, setArrGate] = useState(flight.arrGate ?? '')
-  const [arrBaggage, setArrBaggage] = useState(flight.arrBaggage ?? '')
-  const [aircraftType, setAircraftType] = useState(flight.aircraft?.icaoType ?? '')
-  const [registration, setRegistration] = useState(flight.aircraft?.registration ?? '')
-  const [seat, setSeat] = useState(flight.seat ?? '')
-  const [seatType, setSeatType] = useState(flight.seatType ?? '')
-  const [cabin, setCabin] = useState('none')
-  const [bookingReference, setBookingReference] = useState(flight.bookingReference ?? '')
-  const [flightReason, setFlightReason] = useState(flight.flightReason ?? '')
-  const [note, setNote] = useState('')
-  const [rating, setRating] = useState('')
-  const [cancelled, setCancelled] = useState(false)
-  const [divertedTo, setDivertedTo] = useState('')
-  const [sGateDep, setSGateDep] = useState(toLocalInput(flight.scheduledGateDeparture))
-  const [aGateDep, setAGateDep] = useState(toLocalInput(flight.actualGateDeparture))
-  const [sTakeoff, setSTakeoff] = useState(toLocalInput(flight.scheduledTakeoff))
-  const [aTakeoff, setATakeoff] = useState(toLocalInput(flight.actualTakeoff))
-  const [sLanding, setSLanding] = useState(toLocalInput(flight.scheduledLanding))
-  const [aLanding, setALanding] = useState(toLocalInput(flight.actualLanding))
-  const [sGateArr, setSGateArr] = useState(toLocalInput(flight.scheduledGateArrival))
-  const [aGateArr, setAGateArr] = useState(toLocalInput(flight.actualGateArrival))
+  const [cancelled, setCancelled] = useState(flight.cancelled)
+  const [divertedTo, setDivertedTo] = useState(flight.divertedTo ?? '')
+  const [sGateDep, setSGateDep] = useState(() => airportLocalInput(flight.scheduledGateDeparture, flight.departure.tz))
+  const [aGateDep, setAGateDep] = useState(() => airportLocalInput(flight.actualGateDeparture, flight.departure.tz))
+  const [sTakeoff, setSTakeoff] = useState(() => airportLocalInput(flight.scheduledTakeoff, flight.departure.tz))
+  const [aTakeoff, setATakeoff] = useState(() => airportLocalInput(flight.actualTakeoff, flight.departure.tz))
+  const [sLanding, setSLanding] = useState(() => airportLocalInput(flight.scheduledLanding, flight.arrival.tz))
+  const [aLanding, setALanding] = useState(() => airportLocalInput(flight.actualLanding, flight.arrival.tz))
+  const [sGateArr, setSGateArr] = useState(() => airportLocalInput(flight.scheduledGateArrival, flight.arrival.tz))
+  const [aGateArr, setAGateArr] = useState(() => airportLocalInput(flight.actualGateArrival, flight.arrival.tz))
+  const [formError, setFormError] = useState<string | null>(null)
 
-  function toIso(local: string): string | null {
-    if (!local) return null
-    const d = new Date(local)
-    return Number.isNaN(d.getTime()) ? null : d.toISOString()
-  }
+  const depTz = departure?.tz ?? flight.departure.tz ?? null
+  const arrTz = arrival?.tz ?? flight.arrival.tz ?? null
 
   function onSubmit(event: FormEvent) {
     event.preventDefault()
-    const payload: Record<string, unknown> = {}
-    if (flightNumber) payload.flightNumber = flightNumber
-    if (depCode) payload.departureIata = depCode
-    if (arrCode) payload.arrivalIata = arrCode
-    if (depLocal) payload.departureLocal = depLocal
-    if (arrLocal) payload.arrivalLocal = arrLocal
-    payload.depTerminal = depTerminal || null
-    payload.depGate = depGate || null
-    payload.arrTerminal = arrTerminal || null
-    payload.arrGate = arrGate || null
-    payload.arrBaggage = arrBaggage || null
-    if (aircraftType) payload.aircraftIcaoType = aircraftType
-    payload.aircraftRegistration = registration || null
-    payload.seat = seat || null
-    payload.seatType = seatType || null
-    payload.cabin = cabin
-    payload.bookingReference = bookingReference || null
-    payload.flightReason = flightReason || null
-    payload.note = note || null
-    if (rating) payload.rating = Number(rating)
-    payload.cancelled = cancelled
-    if (divertedTo) payload.divertedTo = divertedTo
-    if (sGateDep) payload.scheduledGateDeparture = toIso(sGateDep)
-    if (aGateDep) payload.actualGateDeparture = toIso(aGateDep)
-    if (sTakeoff) payload.scheduledTakeoff = toIso(sTakeoff)
-    if (aTakeoff) payload.actualTakeoff = toIso(aTakeoff)
-    if (sLanding) payload.scheduledLanding = toIso(sLanding)
-    if (aLanding) payload.actualLanding = toIso(aLanding)
-    if (sGateArr) payload.scheduledGateArrival = toIso(sGateArr)
-    if (aGateArr) payload.actualGateArrival = toIso(aGateArr)
+    setFormError(null)
+    if (!departure?.iata && !departure?.icao) {
+      setFormError('Choose a departure airport from the search results.')
+      return
+    }
+    if (!arrival?.iata && !arrival?.icao) {
+      setFormError('Choose an arrival airport from the search results.')
+      return
+    }
+    if (!depLocal || !arrLocal) {
+      setFormError('Enter both departure and arrival times.')
+      return
+    }
+    const payload: Record<string, unknown> = {
+      flightNumber: flightNumber.trim(),
+      departureLocal: depLocal,
+      arrivalLocal: arrLocal,
+      depTerminal: depTerminal.trim() || null,
+      depGate: depGate.trim() || null,
+      arrTerminal: arrTerminal.trim() || null,
+      arrGate: arrGate.trim() || null,
+      aircraftRegistration: registration.trim() || null,
+      cancelled,
+      divertedTo: divertedTo.trim().toUpperCase(),
+      scheduledGateDeparture: airportLocalIso(sGateDep, depTz),
+      actualGateDeparture: airportLocalIso(aGateDep, depTz),
+      scheduledTakeoff: airportLocalIso(sTakeoff, depTz),
+      actualTakeoff: airportLocalIso(aTakeoff, depTz),
+      scheduledLanding: airportLocalIso(sLanding, arrTz),
+      actualLanding: airportLocalIso(aLanding, arrTz),
+      scheduledGateArrival: airportLocalIso(sGateArr, arrTz),
+      actualGateArrival: airportLocalIso(aGateArr, arrTz),
+    }
+    if (departure.iata) payload.departureIata = departure.iata
+    if (departure.icao) payload.departureIcao = departure.icao
+    if (arrival.iata) payload.arrivalIata = arrival.iata
+    if (arrival.icao) payload.arrivalIcao = arrival.icao
+    if (aircraftType.trim()) payload.aircraftIcaoType = aircraftType.trim().toUpperCase()
     onSave(payload)
   }
 
   return (
-    <form className="manual-flight-form" onSubmit={onSubmit}>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <details open>
-        <summary>Flight information</summary>
+    <form className="manual-flight-form flight-edit-form" onSubmit={onSubmit}>
+      {(formError ?? error) && <p className="form-error" role="alert">{formError ?? error}</p>}
+
+      <fieldset className="flight-edit-form__section">
+        <legend>Flight</legend>
         <div className="manual-flight-fields">
-          <div className="field"><span>Flight number</span><input className="input" value={flightNumber} onChange={(e) => setFlightNumber(e.target.value)} /></div>
-          <div className="field"><span>Departure (IATA)</span><input className="input" value={depCode} onChange={(e) => setDepCode(e.target.value.toUpperCase())} maxLength={4} /></div>
-          <div className="field"><span>Arrival (IATA)</span><input className="input" value={arrCode} onChange={(e) => setArrCode(e.target.value.toUpperCase())} maxLength={4} /></div>
-          <div className="field"><span>Departure (local)</span><input className="input" type="datetime-local" value={depLocal} onChange={(e) => setDepLocal(e.target.value)} /></div>
-          <div className="field"><span>Arrival (local)</span><input className="input" type="datetime-local" value={arrLocal} onChange={(e) => setArrLocal(e.target.value)} /></div>
-        </div>
-      </details>
-      <details>
-        <summary>Timing and airport details</summary>
-        <div className="manual-flight-fields">
-          <div className="field"><span>Dep terminal</span><input className="input" value={depTerminal} onChange={(e) => setDepTerminal(e.target.value)} /></div>
-          <div className="field"><span>Dep gate</span><input className="input" value={depGate} onChange={(e) => setDepGate(e.target.value)} /></div>
-          <div className="field"><span>Arr terminal</span><input className="input" value={arrTerminal} onChange={(e) => setArrTerminal(e.target.value)} /></div>
-          <div className="field"><span>Arr gate</span><input className="input" value={arrGate} onChange={(e) => setArrGate(e.target.value)} /></div>
-          <div className="field"><span>Baggage belt</span><input className="input" value={arrBaggage} onChange={(e) => setArrBaggage(e.target.value)} /></div>
-        </div>
-        <div className="manual-flight-fields">
-          <div className="field"><span>Sched gate dep</span><input className="input" type="datetime-local" value={sGateDep} onChange={(e) => setSGateDep(e.target.value)} /></div>
-          <div className="field"><span>Actual gate dep</span><input className="input" type="datetime-local" value={aGateDep} onChange={(e) => setAGateDep(e.target.value)} /></div>
-          <div className="field"><span>Sched takeoff</span><input className="input" type="datetime-local" value={sTakeoff} onChange={(e) => setSTakeoff(e.target.value)} /></div>
-          <div className="field"><span>Actual takeoff</span><input className="input" type="datetime-local" value={aTakeoff} onChange={(e) => setATakeoff(e.target.value)} /></div>
-          <div className="field"><span>Sched landing</span><input className="input" type="datetime-local" value={sLanding} onChange={(e) => setSLanding(e.target.value)} /></div>
-          <div className="field"><span>Actual landing</span><input className="input" type="datetime-local" value={aLanding} onChange={(e) => setALanding(e.target.value)} /></div>
-          <div className="field"><span>Sched gate arr</span><input className="input" type="datetime-local" value={sGateArr} onChange={(e) => setSGateArr(e.target.value)} /></div>
-          <div className="field"><span>Actual gate arr</span><input className="input" type="datetime-local" value={aGateArr} onChange={(e) => setAGateArr(e.target.value)} /></div>
-        </div>
-      </details>
-      <details>
-        <summary>Aircraft</summary>
-        <div className="manual-flight-fields">
-          <div className="field"><span>Aircraft type (ICAO)</span><input className="input" value={aircraftType} onChange={(e) => setAircraftType(e.target.value.toUpperCase())} /></div>
-          <div className="field"><span>Registration</span><input className="input" value={registration} onChange={(e) => setRegistration(e.target.value.toUpperCase())} /></div>
-        </div>
-      </details>
-      <details>
-        <summary>Booking and seating</summary>
-        <div className="manual-flight-fields">
-          <div className="field"><span>Seat</span><input className="input" value={seat} onChange={(e) => setSeat(e.target.value)} /></div>
-          <div className="field"><span>Seat type</span><input className="input" value={seatType} onChange={(e) => setSeatType(e.target.value)} placeholder="window/aisle" /></div>
-          <div className="field"><span>Cabin</span>
-            <select className="input" value={cabin} onChange={(e) => setCabin(e.target.value)}>
-              <option value="none">None</option>
-              <option value="eco">Economy</option>
-              <option value="premium">Premium economy</option>
-              <option value="business">Business</option>
-              <option value="first">First</option>
-            </select>
+          <div className="field">
+            <label htmlFor="edit-flight-number">Flight number</label>
+            <input id="edit-flight-number" className="input" value={flightNumber} onChange={(e) => setFlightNumber(e.target.value)} placeholder="LX 16" />
           </div>
-          <div className="field"><span>Booking reference (PNR)</span><input className="input" value={bookingReference} onChange={(e) => setBookingReference(e.target.value)} /></div>
+          <div className="field">
+            <label htmlFor="edit-departure">Departure airport</label>
+            <AirportCombobox id="edit-departure" label="Departure airport" value={departure} onChange={setDeparture} />
+          </div>
+          <div className="field">
+            <label htmlFor="edit-arrival">Arrival airport</label>
+            <AirportCombobox id="edit-arrival" label="Arrival airport" value={arrival} onChange={setArrival} />
+          </div>
+          <div className="field">
+            <label htmlFor="edit-dep-time">Departure (airport local)</label>
+            <input id="edit-dep-time" className="input" type="datetime-local" required value={depLocal} onChange={(e) => setDepLocal(e.target.value)} />
+            <small className="form-note">{departure?.tz ?? 'Timezone unknown'}</small>
+          </div>
+          <div className="field">
+            <label htmlFor="edit-arr-time">Arrival (airport local)</label>
+            <input id="edit-arr-time" className="input" type="datetime-local" required value={arrLocal} onChange={(e) => setArrLocal(e.target.value)} />
+            <small className="form-note">{arrival?.tz ?? 'Timezone unknown'}</small>
+          </div>
         </div>
-      </details>
-      <details>
-        <summary>Personal notes</summary>
+      </fieldset>
+
+      <fieldset className="flight-edit-form__section">
+        <legend>Aircraft</legend>
         <div className="manual-flight-fields">
-          <div className="field"><span>Flight reason</span><input className="input" value={flightReason} onChange={(e) => setFlightReason(e.target.value)} /></div>
-          <div className="field"><span>Notes</span><textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} /></div>
-          <div className="field"><span>Rating (1-5)</span><input className="input" type="number" min={1} max={5} value={rating} onChange={(e) => setRating(e.target.value)} /></div>
-          <div className="field"><label><input type="checkbox" checked={cancelled} onChange={(e) => setCancelled(e.target.checked)} /> Cancelled</label></div>
-          <div className="field"><span>Diverted to (IATA)</span><input className="input" value={divertedTo} onChange={(e) => setDivertedTo(e.target.value.toUpperCase())} /></div>
+          <div className="field">
+            <label htmlFor="edit-type">Type (ICAO)</label>
+            <input id="edit-type" className="input" value={aircraftType} onChange={(e) => setAircraftType(e.target.value.toUpperCase())} placeholder="B77W" />
+          </div>
+          <div className="field">
+            <label htmlFor="edit-registration">Registration</label>
+            <input id="edit-registration" className="input" value={registration} onChange={(e) => setRegistration(e.target.value.toUpperCase())} placeholder="HB-JNA" />
+          </div>
         </div>
+      </fieldset>
+
+      <details className="flight-edit-form__more">
+        <summary>More details (gates and operational times)</summary>
+        <fieldset className="flight-edit-form__section">
+          <legend>Terminals and gates</legend>
+          <div className="manual-flight-fields">
+            <div className="field">
+              <label htmlFor="edit-dep-terminal">Departure terminal</label>
+              <input id="edit-dep-terminal" className="input" value={depTerminal} onChange={(e) => setDepTerminal(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-dep-gate">Departure gate</label>
+              <input id="edit-dep-gate" className="input" value={depGate} onChange={(e) => setDepGate(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-arr-terminal">Arrival terminal</label>
+              <input id="edit-arr-terminal" className="input" value={arrTerminal} onChange={(e) => setArrTerminal(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-arr-gate">Arrival gate</label>
+              <input id="edit-arr-gate" className="input" value={arrGate} onChange={(e) => setArrGate(e.target.value)} />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset className="flight-edit-form__section">
+          <legend>Operational times (airport local)</legend>
+          <div className="manual-flight-fields">
+            <div className="field">
+              <label htmlFor="edit-s-gate-dep">Scheduled gate departure</label>
+              <input id="edit-s-gate-dep" className="input" type="datetime-local" value={sGateDep} onChange={(e) => setSGateDep(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-a-gate-dep">Actual gate departure</label>
+              <input id="edit-a-gate-dep" className="input" type="datetime-local" value={aGateDep} onChange={(e) => setAGateDep(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-s-takeoff">Scheduled takeoff</label>
+              <input id="edit-s-takeoff" className="input" type="datetime-local" value={sTakeoff} onChange={(e) => setSTakeoff(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-a-takeoff">Actual takeoff</label>
+              <input id="edit-a-takeoff" className="input" type="datetime-local" value={aTakeoff} onChange={(e) => setATakeoff(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-s-landing">Scheduled landing</label>
+              <input id="edit-s-landing" className="input" type="datetime-local" value={sLanding} onChange={(e) => setSLanding(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-a-landing">Actual landing</label>
+              <input id="edit-a-landing" className="input" type="datetime-local" value={aLanding} onChange={(e) => setALanding(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-s-gate-arr">Scheduled gate arrival</label>
+              <input id="edit-s-gate-arr" className="input" type="datetime-local" value={sGateArr} onChange={(e) => setSGateArr(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="edit-a-gate-arr">Actual gate arrival</label>
+              <input id="edit-a-gate-arr" className="input" type="datetime-local" value={aGateArr} onChange={(e) => setAGateArr(e.target.value)} />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset className="flight-edit-form__section">
+          <legend>Status</legend>
+          <div className="manual-flight-fields">
+            <label className="check-row" htmlFor="edit-cancelled">
+              <input id="edit-cancelled" type="checkbox" checked={cancelled} onChange={(e) => setCancelled(e.target.checked)} />
+              Cancelled
+            </label>
+            <div className="field">
+              <label htmlFor="edit-diverted">Diverted to (IATA)</label>
+              <input id="edit-diverted" className="input" value={divertedTo} onChange={(e) => setDivertedTo(e.target.value.toUpperCase())} maxLength={4} />
+            </div>
+          </div>
+        </fieldset>
       </details>
-      <div className="actions-row" style={{ marginTop: 'var(--space-s)' }}>
-        <button className="btn" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+
+      <div className="actions-row flight-edit-form__actions">
+        <button type="button" className="btn-outline" onClick={onCancel} disabled={saving}>
+          Cancel
+        </button>
+        <button className="btn" type="submit" disabled={saving}>
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
       </div>
     </form>
   )
