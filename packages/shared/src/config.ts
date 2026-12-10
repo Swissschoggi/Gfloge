@@ -5,20 +5,32 @@ import { z } from 'zod'
 // extra values (providers, env credentials) are attached afterwards. Health
 // endpoint reports configured-ness, never values.
 
+/**
+ * Parse a 0/1-style flag. `z.coerce.boolean()` is unusable here because every
+ * non-empty string (including "0" and "false") becomes true.
+ */
+export function envFlag(value: string | undefined, fallback: boolean, name: string): boolean {
+  if (value === undefined || value.trim() === '') return fallback
+  const normalised = value.trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(normalised)) return true
+  if (['0', 'false', 'no', 'off'].includes(normalised)) return false
+  throw new Error(`Configuration problem: ${name} must be one of 1/0, true/false, yes/no or on/off (got "${value}").`)
+}
+
 const configSchema = z.object({
   databaseUrl: z.string(),
   secret: z.string().min(32),
-  httpPort: z.coerce.number().default(8080),
+  httpPort: z.coerce.number().int().positive().default(8080),
   host: z.string().default('0.0.0.0'),
-  trustProxy: z.string().optional().transform((value) => value === '1' || value === 'true'),
   webDist: z.string().optional(), // serve built SPA when present
-  seedDemo: z.coerce.boolean().default(false),
+  seedDemo: z.boolean().default(false),
   logLevel: z.string().default('info'),
-  cookieSecure: z.string().optional().transform((value) => value === '1' || value === 'true'), // GF_COOKIE_SECURE=false for plain http deploys
-  sessionDays: z.coerce.number().default(7),
+  cookieSecure: z.boolean(),
+  sessionDays: z.coerce.number().int().positive().default(7),
 })
 
 export type AppConfig = z.infer<typeof configSchema> & {
+  trustProxy: boolean
   providers: {
     airframe: string[]
     route: string[]
@@ -38,24 +50,40 @@ function parseList(v: string | undefined): string[] {
     .filter(Boolean)
 }
 
-export function loadConfig(env = process.env): AppConfig {
-  const databaseUrl =
-    env.DATABASE_URL ??
-    (env.GF_DB_HOST
-      ? `postgres://${env.GF_DB_USER ?? 'gfloge'}:${encodeURIComponent(env.GF_DB_PASSWORD ?? '')}@${env.GF_DB_HOST}:${env.GF_DB_PORT ?? '5432'}/${env.GF_DB_NAME ?? 'gfloge'}`
-      : 'postgres://localhost:5432/gfloge')
+/**
+ * Resolve the connection string. DATABASE_URL wins. Otherwise assemble one from
+ * the GF_DB_* parts whenever any of them is supplied, so a bare local run that
+ * exports `.env` uses GF_DB_PASSWORD instead of silently connecting without a
+ * password. With no parts at all, keep the historical local default.
+ */
+export function databaseUrlFromEnv(env = process.env): string {
+  if (env.DATABASE_URL) return env.DATABASE_URL
+  const host = env.GF_DB_HOST
+  const hasParts = Boolean(host || env.GF_DB_USER || env.GF_DB_PASSWORD || env.GF_DB_NAME || env.GF_DB_PORT)
+  if (!hasParts) return 'postgres://localhost:5432/gfloge'
+  const user = env.GF_DB_USER ?? 'gfloge'
+  const password = env.GF_DB_PASSWORD ? `:${encodeURIComponent(env.GF_DB_PASSWORD)}` : ''
+  return `postgres://${user}${password}@${host ?? 'localhost'}:${env.GF_DB_PORT ?? '5432'}/${env.GF_DB_NAME ?? 'gfloge'}`
+}
 
-  // GF_* names are mapped to config keys explicitly; boolean strings for
-  // GF_VERBOSE-ish flags go through coerce so '0'/'1'/'true'/'false' work.
+export function loadConfig(env = process.env): AppConfig {
+  const databaseUrl = databaseUrlFromEnv(env)
+
+  // GF_* names are mapped to config keys explicitly; boolean strings are
+  // parsed by envFlag so "0"/"false" really mean off.
+  const trustProxy = envFlag(env.GF_TRUST_PROXY, false, 'GF_TRUST_PROXY')
+  const cookieSecure =
+    env.GF_COOKIE_SECURE === undefined || env.GF_COOKIE_SECURE.trim() === ''
+      ? trustProxy
+      : envFlag(env.GF_COOKIE_SECURE, trustProxy, 'GF_COOKIE_SECURE')
   const input = {
     databaseUrl,
     secret: env.GF_SECRET ?? '',
     httpPort: env.GF_HTTP_PORT,
     host: env.GF_HTTP_HOST,
-    trustProxy: env.GF_TRUST_PROXY,
-    seedDemo: env.GF_SEED_DEMO,
+    seedDemo: envFlag(env.GF_SEED_DEMO, false, 'GF_SEED_DEMO'),
     logLevel: env.GF_LOG_LEVEL,
-    cookieSecure: env.GF_COOKIE_SECURE,
+    cookieSecure,
     sessionDays: env.GF_SESSION_DAYS,
     webDist: env.GF_WEB_DIST,
   }
@@ -72,8 +100,6 @@ export function loadConfig(env = process.env): AppConfig {
   put('opensky', 'clientSecret', env.GF_OPENSKY_CLIENT_SECRET)
   put('airlabs', 'apiKey', env.GF_AIRLABS_API_KEY)
   put('aerodatabox', 'rapidApiKey', env.GF_AERODATABOX_RAPIDAPI_KEY)
-  const trustProxy = schema.data.trustProxy
-  const cookieSecure = env.GF_COOKIE_SECURE === undefined ? trustProxy : schema.data.cookieSecure
   return {
     ...schema.data,
     trustProxy,
@@ -91,8 +117,3 @@ export function loadConfig(env = process.env): AppConfig {
 }
 
 export const healthConfigSource = 'schema-mapped-env'
-export const databaseUrlFromEnv = (env = process.env): string =>
-  env.DATABASE_URL ??
-  (env.GF_DB_HOST
-    ? `postgres://${env.GF_DB_USER ?? 'gfloge'}:${encodeURIComponent(env.GF_DB_PASSWORD ?? '')}@${env.GF_DB_HOST}:${env.GF_DB_PORT ?? '5432'}/${env.GF_DB_NAME ?? 'gfloge'}`
-    : 'postgres://localhost:5432/gfloge')
