@@ -5,7 +5,7 @@ import type { ProviderStatus } from '@gfloge/shared'
 
 const PROVIDER_DESCRIPTIONS: Record<string, { description: string; signupUrl: string; terms: string }> = {
   demo: { description: 'Bundled sample flights and positions for demos and testing.', signupUrl: '', terms: 'Bundled with Gfloge' },
-  travelrisk: { description: 'Flight schedules, airport/airline/aircraft data, and travel risk intelligence. Single API key for all capabilities.', signupUrl: 'https://travelriskapi.com', terms: 'Free tier available; paid plans for higher limits' },
+  travelrisk: { description: 'Country risk scores, safety intelligence, advisories, alerts and conflicts for the Travel risk page. This key is not used for flight-search schedules.', signupUrl: 'https://travelriskapi.com', terms: 'Free tier available; paid plans for higher limits' },
   airlabs: { description: 'Near-term schedules, realtime flights, flight info and delays. Only covers ~10 hours ahead on the free plan.', signupUrl: 'https://airlabs.co/signup', terms: 'Free plan available; paid plans for higher limits' },
   ryanair: { description: 'Ryanair’s public timetable for its own routes on upcoming dates. No API key required.', signupUrl: 'https://www.ryanair.com', terms: 'Free public timetable; Ryanair network and future dates only' },
   'adsb.lol': { description: 'Live ADS-B positions via community aggregator.', signupUrl: 'https://adsb.lol', terms: 'Free, ODbL license' },

@@ -278,6 +278,17 @@ test('stats: aircraft rankings include type and registration', { skip: !hasDb },
   assert.ok(stats.topAircraft.length > 0 && stats.topAircraft[0]!.registration.length > 0)
 })
 
+test('regression: Travel Risk is not advertised as a schedule source', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const res = await app.inject({ method: 'GET', url: '/api/health' })
+  assert.equal(res.statusCode, 200)
+  const body = res.json() as { providers: Array<{ id: string; capabilities: string[] }> }
+  const travelrisk = body.providers.find((provider) => provider.id === 'travelrisk')
+  assert.ok(travelrisk, 'travelrisk provider must be registered')
+  assert.equal(travelrisk.capabilities.includes('schedule'), false, 'Travel Risk must not be queried during flight search')
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

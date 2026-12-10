@@ -19,7 +19,6 @@ import { flightsById } from '../flights-read.js'
 import { searchHistoricalCriteria } from '../historical/query.js'
 import type { ProviderRegistry } from '../providers/registry.js'
 import { parseAirLabsInstant, searchAirLabsSchedules } from '../providers/airlabs-schedule.js'
-import { searchTravelRiskFlights } from '../providers/travelrisk.js'
 import { searchRyanairSchedules } from '../providers/ryanair.js'
 import { searchOpenSkyFlights } from '../providers/opensky.js'
 import { airlinesByCodes, airportsByCodes, searchAirlines, searchAirports } from '../reference/search.js'
@@ -385,75 +384,6 @@ export async function searchFlights(
           : 'Ryanair’s timetable was queried but has no matching flights on this route and date. It covers Ryanair only.',
         attribution: provider.attribution,
       })
-      continue
-    }
-    if (provider.id === 'travelrisk') {
-      const credential = await providers.credentials(provider.id)
-      const result = await searchTravelRiskFlights({
-        code: input.code || undefined,
-        departure: departureOptions[0]?.iata ?? departureOptions[0]?.icao ?? undefined,
-        arrival: arrivalOptions[0]?.iata ?? arrivalOptions[0]?.icao ?? undefined,
-        airline: airlineOptions[0]?.iata ?? airlineOptions[0]?.icao ?? undefined,
-      }, credential?.apiKey ?? credential?.secret ?? null)
-      if (result.state !== 'searched') {
-        sources.push({ id: provider.id, name: provider.name, kind: 'schedule', status: result.state === 'unconfigured' ? 'not_configured' : result.state === 'rate_limited' ? 'rate_limited' : 'error', message: result.message, attribution: provider.attribution })
-        continue
-      }
-      const codes = result.results.flatMap((row) => [row.dep_iata, row.dep_icao, row.arr_iata, row.arr_icao, row.airline_iata, row.airline_icao].filter((code): code is string => !!code))
-      const [airportIndex, airlineIndex] = await Promise.all([airportsByCodes(db, codes), airlinesByCodes(db, codes)])
-      let matchCount = 0
-      for (const row of result.results) {
-        const depCode = row.dep_iata?.toUpperCase() ?? row.dep_icao?.toUpperCase() ?? ''
-        const arrCode = row.arr_iata?.toUpperCase() ?? row.arr_icao?.toUpperCase() ?? ''
-        const airlineCode = row.airline_iata?.toUpperCase() ?? row.airline_icao?.toUpperCase() ?? ''
-        const departure = airportIndex.get(depCode) ?? null
-        const arrival = airportIndex.get(arrCode) ?? null
-        const airline = airlineIndex.get(airlineCode) ?? null
-        if (departureOptions.length && !departureOptions.some((option) => option.iata === departure?.iata || option.icao === departure?.icao)) continue
-        if (arrivalOptions.length && !arrivalOptions.some((option) => option.iata === arrival?.iata || option.icao === arrival?.icao)) continue
-        if (airlineOptions.length && !airlineOptions.some((option) => option.iata === airline?.iata || option.icao === airline?.icao)) continue
-        const flightCode = row.flight_number ?? null
-        if (input.code && !codeVariants.includes(compactFlightCode(flightCode ?? ''))) continue
-        const depTime = row.dep_time_utc ? new Date(row.dep_time_utc) : null
-        const arrTime = row.arr_time_utc ? new Date(row.arr_time_utc) : null
-        if (!depTime || !isDateAndTimeMatch(depTime, departure, input)) continue
-        const base = {
-          id: `travelrisk:${candidateDigest([flightCode ?? '', depCode, arrCode, depTime?.toISOString() ?? ''].join('|'))}`,
-          token: null,
-          flightId: null,
-          kind: 'schedule' as const,
-          evidence: 'verified_schedule' as const,
-          flightCode,
-          airlineCode: row.airline_iata ?? row.airline_icao ?? null,
-          departureCode: row.dep_iata ?? row.dep_icao ?? null,
-          arrivalCode: row.arr_iata ?? row.arr_icao ?? null,
-          airline,
-          departure,
-          arrival,
-          departureTimeUtc: depTime?.toISOString() ?? null,
-          arrivalTimeUtc: arrTime?.toISOString() ?? null,
-          aircraftRegistration: row.reg_number ?? null,
-          aircraftType: row.aircraft_icao ?? null,
-          status: scheduleStatus(row.status),
-          depTerminal: null,
-          depGate: null,
-          arrTerminal: null,
-          arrGate: null,
-          arrBaggage: null,
-          seatType: null,
-          bookingReference: null,
-          flightReason: null,
-          sourceType: 'scheduled',
-          sourceName: 'travelrisk',
-          sourceMetadata: null,
-          source: sourceReference('travelrisk', 'Travel Risk API', 'Travel Risk API aviation data', null),
-          additionalSources: [],
-        }
-        const missing = missingFields(base)
-        candidates.push({ ...base, evidence: missingCoreFields(missing) ? 'incomplete' : 'verified_schedule', missingFields: missing })
-        matchCount++
-      }
-      sources.push({ id: provider.id, name: provider.name, kind: 'schedule', status: matchCount ? 'searched' : 'no_results', message: matchCount ? `${matchCount} schedule candidate${matchCount === 1 ? '' : 's'} from Travel Risk API.` : 'Travel Risk API was queried successfully but returned no matching schedules.', attribution: provider.attribution })
       continue
     }
     if (provider.id !== 'airlabs') {

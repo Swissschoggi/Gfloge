@@ -11,7 +11,7 @@ import { decryptConfigJson } from '../crypto.js'
 
 export const KNOWN_PROVIDERS = [
   { id: 'demo', displayName: 'Gfloge Demo Data', capabilities: ['schedule', 'livePositions', 'airframeInfo'], attribution: 'Demo data bundled with Gfloge', implemented: true },
-  { id: 'travelrisk', displayName: 'Travel Risk API', capabilities: ['schedule', 'flight_lookup', 'flight_status', 'airport_data', 'airline_data', 'aircraft_data', 'airline_safety', 'travel_risk', 'travel_advisories', 'travel_alerts'], attribution: 'Travel Risk API aviation and risk data', implemented: true },
+  { id: 'travelrisk', displayName: 'Travel Risk API', capabilities: ['airport_data', 'airline_data', 'aircraft_data', 'airline_safety', 'travel_risk', 'travel_advisories', 'travel_alerts'], attribution: 'Travel Risk API aviation and risk data', implemented: true },
   { id: 'airlabs', displayName: 'AirLabs', capabilities: ['schedule'], attribution: 'AirLabs schedule data', implemented: true },
   { id: 'ryanair', displayName: 'Ryanair timetable', capabilities: ['schedule'], attribution: 'Ryanair public timetable · ryanair.com', implemented: true },
   { id: 'adsb.lol', displayName: 'adsb.lol', capabilities: ['livePositions'], attribution: 'ODbL data via adsb.lol', implemented: true },
@@ -77,7 +77,11 @@ export class ProviderRegistry {
       }
       if (await this.instanceCredentialMasked(provider.id) || this.config.envCredentials[provider.id]) ids.add(provider.id)
     }
-    return Promise.all([...ids].map(async (id) => {
+    const eligible = [...ids].filter((id) => {
+      const provider = KNOWN_PROVIDERS.find((item) => item.id === id)
+      return !!provider && (provider.capabilities as readonly string[]).includes('schedule')
+    })
+    return Promise.all(eligible.map(async (id) => {
       const provider = KNOWN_PROVIDERS.find((item) => item.id === id)
       if (!provider) return { id, name: id, attribution: id, state: 'adapter_unavailable', message: 'This provider is not registered in Gfloge.' }
       const state = (await this.db.select({ enabled: providerState.enabled }).from(providerState).where(eq(providerState.providerId, id)).limit(1))[0]
@@ -104,7 +108,11 @@ export class ProviderRegistry {
     for (const provider of KNOWN_PROVIDERS) {
       if ((provider.capabilities as readonly string[]).includes('schedule') && KEYLESS_PROVIDERS.has(provider.id)) ids.add(provider.id)
     }
-    return Promise.all([...ids].map(async (id) => {
+    const eligible = [...ids].filter((id) => {
+      const provider = KNOWN_PROVIDERS.find((item) => item.id === id)
+      return !!provider && (provider.capabilities as readonly string[]).includes('schedule')
+    })
+    return Promise.all(eligible.map(async (id) => {
       const provider = KNOWN_PROVIDERS.find((item) => item.id === id)
       const state = (await this.db.select({ enabled: providerState.enabled }).from(providerState).where(eq(providerState.providerId, id)).limit(1))[0]
       if (!provider) return { id, name: id, attribution: id, state: 'adapter_unavailable', message: 'This provider is not registered in Gfloge.' }
