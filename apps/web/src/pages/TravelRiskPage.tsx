@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { Combobox } from '../components/Combobox'
 import type { BoardPayload } from '@gfloge/shared'
 
 type Country = { alpha2: string; alpha3: string | null; name: string }
@@ -14,11 +15,24 @@ function flagEmoji(alpha2: string): string {
   return alpha2.toUpperCase().split('').map((c) => String.fromCodePoint(base + c.charCodeAt(0))).join('')
 }
 
+const RISK_TIERS = [
+  { level: 1, label: 'Low' },
+  { level: 2, label: 'Moderate' },
+  { level: 3, label: 'Elevated' },
+  { level: 4, label: 'High' },
+  { level: 5, label: 'Critical' },
+] as const
+
+/** The provider returns a 1–5 score (advisory level plus alert impact). */
+function riskTier(score: number) {
+  const level = Math.min(5, Math.max(1, Math.round(score || 1)))
+  return RISK_TIERS[level - 1]!
+}
+
 export function TravelRiskPage() {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Country | null>(null)
   const [submitted, setSubmitted] = useState<string>(() => localStorage.getItem('gfloge-last-country') ?? 'USA')
-  const [showResults, setShowResults] = useState(false)
 
   const countries = useQuery({
     queryKey: ['countries', query],
@@ -60,7 +74,8 @@ export function TravelRiskPage() {
   }
 
   const score = risk.data?.risk_score ?? 0
-  const level = Math.min(5, Math.max(0, Math.round(score)))
+  const level = Math.min(5, Math.max(1, Math.round(score || 1)))
+  const tier = riskTier(score)
 
   return (
     <div className="page travel-risk-page">
@@ -73,58 +88,70 @@ export function TravelRiskPage() {
       </header>
 
       {upcomingDests.length > 0 && (
-        <div style={{ marginBottom: 'var(--space-m)' }}>
-          <p className="form-note" style={{ marginBottom: 'var(--space-2xs)' }}>Your upcoming destinations</p>
+        <section className="upcoming-destinations" aria-labelledby="upcoming-destinations-title">
+          <h2 className="upcoming-destinations__title" id="upcoming-destinations-title">Your upcoming destinations</h2>
           <div className="actions-row">
-            {upcomingDests.map((c) => (
-              <button key={c} className="btn-outline" type="button" onClick={() => submit(c)}>
-                {c}
+            {upcomingDests.map((code) => (
+              <button key={code} className="btn-outline" type="button" onClick={() => submit(code)} aria-label={`Check travel risk for ${code}`}>
+                <span aria-hidden="true">{flagEmoji(code)}</span> {code}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      <div className="field" style={{ marginBottom: 'var(--space-m)', position: 'relative' }}>
+      <div className="field">
         <label htmlFor="tr-country">Country</label>
-        <input
+        <Combobox
           id="tr-country"
-          className="input"
-          value={selected ? `${flagEmoji(selected.alpha2)} ${selected.name}` : query}
-          onChange={(e) => { setQuery(e.target.value); setSelected(null); setShowResults(true) }}
-          onFocus={() => setShowResults(true)}
-          onBlur={() => setTimeout(() => setShowResults(false), 150)}
+          label="Country"
+          className="country-combobox"
+          value={selected ? { ...selected, id: selected.alpha2 } : null}
+          onChange={(country) => {
+            setSelected(country ? { alpha2: country.alpha2, alpha3: country.alpha3, name: country.name } : null)
+            if (country) submit(country.alpha2)
+          }}
+          options={(countries.data ?? []).map((country) => ({ ...country, id: country.alpha2 }))}
+          query={query}
+          onQueryChange={setQuery}
+          getValueLabel={(country) => `${flagEmoji(country.alpha2)} ${country.name}`}
+          getSearchText={(country) => `${country.name} ${country.alpha2} ${country.alpha3 ?? ''}`}
+          renderOption={(country) => (
+            <>
+              <span>{flagEmoji(country.alpha2)}</span>
+              <span>{country.name}</span>
+              <small>{country.alpha2} {country.alpha3 ?? ''}</small>
+            </>
+          )}
           placeholder="Search country…"
+          clearLabel="Clear country"
         />
-        {showResults && query.trim().length > 0 && (countries.data?.length ?? 0) > 0 && (
-          <ul className="combobox-list" role="listbox" style={{ position: 'absolute', zIndex: 5, width: '100%' }}>
-            {(countries.data ?? []).map((c) => (
-              <li key={c.alpha2}>
-                <button type="button" role="option" aria-selected={false} onClick={() => { setSelected(c); setQuery(''); setShowResults(false); submit(c.alpha2) }}>
-                  <span>{flagEmoji(c.alpha2)}</span>
-                  <span>{c.name}</span>
-                  <small>{c.alpha2} {c.alpha3 ?? ''}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
 
       {risk.isPending && <div className="skeleton skeleton-card" aria-busy="true" />}
       {risk.isError && <p role="alert" className="form-error">{risk.error.message}</p>}
 
       {risk.data && (
-        <section className="data-panel">
-          <h2 className="data-panel__title">Risk — {risk.data.name ?? submitted}</h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-m)', marginBottom: 'var(--space-s)' }}>
-            <span style={{ fontSize: 'var(--step-4)', fontWeight: 700 }}>{score}</span>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {[1,2,3,4,5].map((i) => (
-                <span key={i} style={{ width: 12, height: 24, borderRadius: 4, background: i <= level ? 'var(--st-board, #f97316)' : 'var(--line)' }} />
-              ))}
-            </div>
+        <section className="data-panel risk-card" aria-labelledby="risk-card-title">
+          <h2 className="data-panel__title" id="risk-card-title">Risk — {risk.data.name ?? submitted}</h2>
+          <div className="risk-card__summary">
+            <p className="risk-card__score">
+              <span className="risk-card__value">{score.toFixed(1)}</span>
+              <span className="risk-card__scale">/ 5</span>
+            </p>
+            <p className="risk-card__tier">
+              <span className="risk-card__glyph" aria-hidden="true">◆</span>
+              {tier.label} risk
+            </p>
           </div>
+          <ol className="risk-meter" aria-label={`Risk ${level} of 5: ${tier.label}`}>
+            {RISK_TIERS.map((step) => (
+              <li key={step.level} className="risk-meter__step" aria-current={step.level === level ? 'true' : undefined}>
+                <span className={`risk-meter__bar${step.level <= level ? ' risk-meter__bar--filled' : ''}`} aria-hidden="true" />
+                <span className="risk-meter__label">{step.label}</span>
+              </li>
+            ))}
+          </ol>
           <div className="readout-row"><span className="readout-row__label">Advisory level</span><span className="readout-row__value">{risk.data.advisory_level ?? '—'} / 4</span></div>
           <div className="readout-row"><span className="readout-row__label">Active alerts</span><span className="readout-row__value">{risk.data.active_alerts ?? 0}</span></div>
           {risk.data.calculation?.method && <p className="form-note">{risk.data.calculation.method}</p>}

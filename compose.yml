@@ -21,10 +21,12 @@ services:
     environment:
       GF_ROLE: api
       GF_HTTP_PORT: 8080   # container-internal port; the host port comes from ports
+      GF_SECRET: ${GF_SECRET:?set GF_SECRET in .env}
       GF_DB_HOST: db
       GF_DB_PORT: 5432
       GF_DB_NAME: ${GF_DB_NAME:-gfloge}
       GF_DB_USER: ${GF_DB_USER:-gfloge}
+      GF_DB_PASSWORD: ${GF_DB_PASSWORD:?set GF_DB_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy
@@ -47,10 +49,12 @@ services:
     environment:
       GF_ROLE: worker
       GF_HTTP_PORT: 8080
+      GF_SECRET: ${GF_SECRET:?set GF_SECRET in .env}
       GF_DB_HOST: db
       GF_DB_PORT: 5432
       GF_DB_NAME: ${GF_DB_NAME:-gfloge}
       GF_DB_USER: ${GF_DB_USER:-gfloge}
+      GF_DB_PASSWORD: ${GF_DB_PASSWORD:?set GF_DB_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy

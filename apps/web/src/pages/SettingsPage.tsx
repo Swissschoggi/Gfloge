@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
@@ -10,7 +10,6 @@ const TABS = [
   { key: 'profile', label: 'Profile' },
   { key: 'notifications', label: 'Notifications' },
   { key: 'calendar', label: 'Calendar' },
-  { key: 'trips', label: 'Trips' },
   { key: 'users', label: 'Users' },
   { key: 'providers', label: 'Data sources' },
   { key: 'instance', label: 'Instance' },
@@ -42,7 +41,6 @@ export function SettingsPage() {
       {active === 'profile' && <ProfileSettings />}
       {active === 'calendar' && <CalendarSettings />}
       {active === 'notifications' && <NotificationSettings />}
-      {active === 'trips' && <div className="data-panel"><h2 className="data-panel__title">Trips</h2><p>Your itineraries are stored separately from your logbook flights.</p><Link className="btn" to="/trips">Open trips</Link></div>}
       {active === 'users' && isAdmin && <UserSettings />}
       {active === 'providers' && isAdmin && <ProviderSettings />}
       {active === 'instance' && isAdmin && <InstanceSettings />}
@@ -56,44 +54,161 @@ export function SettingsPage() {
 
 function ProfileSettings() {
   const queryClient = useQueryClient()
-  const prefs = useQuery({ queryKey: ['preferences'], queryFn: () => api.get<{preferences: UserPreferences & {email:string;displayName:string}}>('/api/v1/me/preferences') })
-  const [message,setMessage] = useState<string|null>(null)
-  const [error,setError] = useState<string|null>(null)
-  const [name,setName] = useState('')
-  const [units,setUnits] = useState<'km'|'mi'>('km')
-  const [timezoneDisplay,setTimezoneDisplay] = useState<'airport'|'local'|'utc'>('airport')
-  const [themeOverride,setThemeOverride] = useState<'system'|'day'|'night'>('system')
-  const [delays,setDelays] = useState(true)
-  const [gates,setGates] = useState(true)
-  const [cancellations,setCancellations] = useState(true)
-  useEffect(()=>{
-    const p=prefs.data?.preferences
-    if(!p) return
-    setName(p.displayName); setUnits(p.units); setTimezoneDisplay(p.timezoneDisplay); setThemeOverride(p.themeOverride)
-    setDelays(p.notificationPrefs.delays); setGates(p.notificationPrefs.gates); setCancellations(p.notificationPrefs.cancellations)
-  },[prefs.data])
-  const save=useMutation({mutationFn:()=>api.patch('/api/v1/me/preferences',{displayName:name,units,timezoneDisplay,themeOverride,notificationPrefs:{delays,gates,cancellations}}),onSuccess:()=>{setMessage('Preferences saved.');setError(null);localStorage.setItem('gfloge-timezone-display',timezoneDisplay);localStorage.setItem('gfloge-units',units);if(themeOverride!=='system'){document.documentElement.dataset.theme=themeOverride;localStorage.setItem('gfloge-theme',themeOverride)}else{localStorage.removeItem('gfloge-theme')}void queryClient.invalidateQueries({queryKey:['preferences']})},onError:(e)=>setError((e as Error).message)})
-  const password=useMutation({mutationFn:(v:{currentPassword:string;newPassword:string})=>api.post<{signedOut:boolean}>('/api/v1/me/password',v),onSuccess:()=>{setMessage('Password changed. Sign in again with the new password.');void api.post('/api/v1/auth/logout').catch(()=>{});setTimeout(()=>window.location.assign('/signin'),500)},onError:(e)=>setError((e as Error).message)})
-  const deleteAccount=useMutation({mutationFn:(pw:string)=>api.delete('/api/v1/me',{password:pw}),onSuccess:()=>window.location.assign('/signin'),onError:(e)=>setError((e as Error).message)})
-  const [currentPassword,setCurrentPassword]=useState(''); const [newPassword,setNewPassword]=useState('')
-  if(prefs.isPending) return <div className="data-panel"><p>Loading preferences…</p></div>
-  if(prefs.isError) return <div role="alert" className="form-error">Could not load preferences: {(prefs.error as Error).message}</div>
-  async function changePassword(e:FormEvent){e.preventDefault();setError(null);password.mutate({currentPassword,newPassword})}
-  return <div className="settings-stack">
-    <form className="data-panel" onSubmit={(e)=>{e.preventDefault();save.mutate()}}>
-      <h2 className="data-panel__title">Profile and display</h2>
-      <div className="field"><label htmlFor="pref-name">Display name</label><input id="pref-name" className="input" value={name} onChange={e=>setName(e.target.value)} required maxLength={80}/></div>
-      <div className="field"><label htmlFor="pref-email">Email</label><input id="pref-email" className="input" value={prefs.data.preferences.email} readOnly /></div>
-      <div className="field"><label htmlFor="pref-units">Distance units</label><select id="pref-units" className="select" value={units} onChange={e=>setUnits(e.target.value as 'km'|'mi')}><option value="km">Kilometres</option><option value="mi">Miles</option></select></div>
-      <div className="field"><label htmlFor="pref-zone">Time display</label><select id="pref-zone" className="select" value={timezoneDisplay} onChange={e=>setTimezoneDisplay(e.target.value as typeof timezoneDisplay)}><option value="airport">Airport local time</option><option value="local">My device time</option><option value="utc">UTC</option></select><p className="hint">Flight schedule values remain stored in UTC; this changes how they are displayed.</p></div>
-      <div className="field"><label htmlFor="pref-theme">Theme</label><select id="pref-theme" className="select" value={themeOverride} onChange={e=>setThemeOverride(e.target.value as typeof themeOverride)}><option value="system">Follow system</option><option value="day">Chart Room</option><option value="night">Deep Chart</option></select></div>
-      <fieldset className="field"><legend>Notification preferences (applies when a provider reports updates)</legend>{[['delays',delays,setDelays,'Delay changes'],['gates',gates,setGates,'Gate changes'],['cancellations',cancellations,setCancellations,'Cancellations and diversions']].map(([key,value,set,label])=><label key={String(key)} className="check-row"><input type="checkbox" checked={value as boolean} onChange={e=>(set as (v:boolean)=>void)(e.target.checked)}/>{label as string}</label>)}</fieldset>
-      {message&&<p role="status" className="form-note">{message}</p>}{error&&<p role="alert" className="form-error">{error}</p>}
-      <button className="btn" type="submit" disabled={save.isPending}>{save.isPending?'Saving…':'Save preferences'}</button>
-    </form>
-    <form className="data-panel" onSubmit={(e)=>void changePassword(e)}><h2 className="data-panel__title">Change password</h2><div className="field"><label htmlFor="cur-pw">Current password</label><input id="cur-pw" className="input" type="password" autoComplete="current-password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} required/></div><div className="field"><label htmlFor="new-pw">New password</label><input id="new-pw" className="input" type="password" autoComplete="new-password" minLength={10} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/><p className="hint">At least 10 characters.</p></div><button className="btn-outline" type="submit" disabled={password.isPending}>Change password</button></form>
-    <DeleteAccount onDelete={(pw)=>deleteAccount.mutate(pw)} pending={deleteAccount.isPending}/>
-  </div>
+  const prefs = useQuery({
+    queryKey: ['preferences'],
+    queryFn: () => api.get<{ preferences: UserPreferences & { email: string; displayName: string } }>('/api/v1/me/preferences'),
+  })
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [units, setUnits] = useState<'km' | 'mi'>('km')
+  const [timezoneDisplay, setTimezoneDisplay] = useState<'airport' | 'local' | 'utc'>('airport')
+  const [themeOverride, setThemeOverride] = useState<'system' | 'day' | 'night'>('system')
+  const [delays, setDelays] = useState(true)
+  const [gates, setGates] = useState(true)
+  const [cancellations, setCancellations] = useState(true)
+
+  useEffect(() => {
+    const p = prefs.data?.preferences
+    if (!p) return
+    setName(p.displayName)
+    setUnits(p.units)
+    setTimezoneDisplay(p.timezoneDisplay)
+    setThemeOverride(p.themeOverride)
+    setDelays(p.notificationPrefs.delays)
+    setGates(p.notificationPrefs.gates)
+    setCancellations(p.notificationPrefs.cancellations)
+  }, [prefs.data])
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.patch('/api/v1/me/preferences', {
+        displayName: name,
+        units,
+        timezoneDisplay,
+        themeOverride,
+        notificationPrefs: { delays, gates, cancellations },
+      }),
+    onSuccess: () => {
+      setMessage('Preferences saved.')
+      setError(null)
+      localStorage.setItem('gfloge-timezone-display', timezoneDisplay)
+      localStorage.setItem('gfloge-units', units)
+      if (themeOverride !== 'system') {
+        document.documentElement.dataset.theme = themeOverride
+        localStorage.setItem('gfloge-theme', themeOverride)
+      } else {
+        localStorage.removeItem('gfloge-theme')
+      }
+      void queryClient.invalidateQueries({ queryKey: ['preferences'] })
+    },
+    onError: (cause) => setError((cause as Error).message),
+  })
+
+  const password = useMutation({
+    mutationFn: (values: { currentPassword: string; newPassword: string }) => api.post<{ signedOut: boolean }>('/api/v1/me/password', values),
+    onSuccess: () => {
+      setMessage('Password changed. Sign in again with the new password.')
+      void api.post('/api/v1/auth/logout').catch(() => {})
+      setTimeout(() => window.location.assign('/signin'), 500)
+    },
+    onError: (cause) => setError((cause as Error).message),
+  })
+
+  const deleteAccount = useMutation({
+    mutationFn: (plain: string) => api.delete('/api/v1/me', { password: plain }),
+    onSuccess: () => window.location.assign('/signin'),
+    onError: (cause) => setError((cause as Error).message),
+  })
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+
+  if (prefs.isPending) return <div className="data-panel"><p>Loading preferences…</p></div>
+  if (prefs.isError) return <div role="alert" className="form-error">Could not load preferences: {(prefs.error as Error).message}</div>
+
+  function changePassword(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    password.mutate({ currentPassword, newPassword })
+  }
+
+  return (
+    <div className="settings-stack">
+      <form className="data-panel" onSubmit={(event) => { event.preventDefault(); save.mutate() }}>
+        <h2 className="data-panel__title">Profile and display</h2>
+        <div className="field">
+          <label htmlFor="pref-name">Display name</label>
+          <input id="pref-name" className="input" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
+        </div>
+        <div className="field">
+          <label htmlFor="pref-email">Email</label>
+          <input id="pref-email" className="input" value={prefs.data.preferences.email} readOnly />
+        </div>
+        <div className="field">
+          <label htmlFor="pref-units">Distance units</label>
+          <select id="pref-units" className="select" value={units} onChange={(event) => setUnits(event.target.value as 'km' | 'mi')}>
+            <option value="km">Kilometres</option>
+            <option value="mi">Miles</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="pref-zone">Time display</label>
+          <select id="pref-zone" className="select" value={timezoneDisplay} onChange={(event) => setTimezoneDisplay(event.target.value as typeof timezoneDisplay)}>
+            <option value="airport">Airport local time</option>
+            <option value="local">My device time</option>
+            <option value="utc">UTC</option>
+          </select>
+          <p className="hint">Flight schedule values remain stored in UTC; this changes how they are displayed.</p>
+        </div>
+        <div className="field">
+          <label htmlFor="pref-theme">Theme</label>
+          <select id="pref-theme" className="select" value={themeOverride} onChange={(event) => setThemeOverride(event.target.value as typeof themeOverride)}>
+            <option value="system">Follow system</option>
+            <option value="day">Chart Room</option>
+            <option value="night">Deep Chart</option>
+          </select>
+        </div>
+        <fieldset className="field">
+          <legend>Notification preferences</legend>
+          <p className="hint">Applies when a provider reports updates.</p>
+          <label className="check-row">
+            <input type="checkbox" checked={delays} onChange={(event) => setDelays(event.target.checked)} />
+            Delay changes
+          </label>
+          <label className="check-row">
+            <input type="checkbox" checked={gates} onChange={(event) => setGates(event.target.checked)} />
+            Gate changes
+          </label>
+          <label className="check-row">
+            <input type="checkbox" checked={cancellations} onChange={(event) => setCancellations(event.target.checked)} />
+            Cancellations and diversions
+          </label>
+        </fieldset>
+        {message && <p role="status" className="form-note">{message}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <button className="btn" type="submit" disabled={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save preferences'}
+        </button>
+      </form>
+
+      <form className="data-panel" onSubmit={(event) => void changePassword(event)}>
+        <h2 className="data-panel__title">Change password</h2>
+        <div className="field">
+          <label htmlFor="cur-pw">Current password</label>
+          <input id="cur-pw" className="input" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+        </div>
+        <div className="field">
+          <label htmlFor="new-pw">New password</label>
+          <input id="new-pw" className="input" type="password" autoComplete="new-password" minLength={10} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+          <p className="hint">At least 10 characters.</p>
+        </div>
+        <button className="btn-outline" type="submit" disabled={password.isPending}>Change password</button>
+      </form>
+
+      <DeleteAccount onDelete={(plain) => deleteAccount.mutate(plain)} pending={deleteAccount.isPending} />
+    </div>
+  )
 }
 
 
@@ -135,12 +250,79 @@ function CalendarSettings() {
 }
 
 
+type PushDevice = {
+  id: string
+  endpoint: string
+  userAgent: string | null
+  createdAt: string
+  lastUsedAt: string | null
+  failureCount: number
+}
+
+function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return 'Unknown browser'
+  const browser = /Edg\//.test(userAgent) ? 'Edge'
+    : /OPR\//.test(userAgent) ? 'Opera'
+    : /Firefox\//.test(userAgent) ? 'Firefox'
+    : /Chrome\//.test(userAgent) ? 'Chrome'
+    : /Safari\//.test(userAgent) ? 'Safari'
+    : 'Browser'
+  const os = /Android/.test(userAgent) ? 'Android'
+    : /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
+    : /Windows/.test(userAgent) ? 'Windows'
+    : /Mac OS X/.test(userAgent) ? 'macOS'
+    : /Linux/.test(userAgent) ? 'Linux'
+    : ''
+  return os ? `${browser} on ${os}` : browser
+}
+
 function NotificationSettings() {
+  const queryClient = useQueryClient()
   const [supported] = useState(() => 'serviceWorker' in navigator && 'PushManager' in window)
   const [permission, setPermission] = useState(() => (supported ? Notification.permission : 'unsupported'))
+  const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const vapid = useQuery({ queryKey: ['vapid'], queryFn: () => api.get<{ publicKey: string }>('/api/v1/push/vapid-public-key'), enabled: supported })
+  const devices = useQuery({
+    queryKey: ['push-devices'],
+    queryFn: () => api.get<{ subscriptions: PushDevice[] }>('/api/v1/push/subscriptions'),
+  })
+
+  useEffect(() => {
+    if (!supported) return
+    let cancelled = false
+    navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => { if (!cancelled) setCurrentEndpoint(subscription?.endpoint ?? null) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [supported])
+
+  function refreshDevices() {
+    void queryClient.invalidateQueries({ queryKey: ['push-devices'] })
+  }
+
+  const revoke = useMutation({
+    mutationFn: (device: PushDevice) => api.delete(`/api/v1/push/subscriptions/${device.id}`),
+    onSuccess: async (_result, device) => {
+      setError(null)
+      if (device.endpoint === currentEndpoint) {
+        try {
+          const registration = await navigator.serviceWorker.ready
+          const subscription = await registration.pushManager.getSubscription()
+          await subscription?.unsubscribe()
+        } catch {
+          // The row is gone on the server either way.
+        }
+        setCurrentEndpoint(null)
+      }
+      setMessage('Device revoked. It will no longer receive notifications.')
+      refreshDevices()
+    },
+    onError: (cause) => setError((cause as Error).message),
+  })
+
   async function enable() {
     setError(null); setMessage(null)
     if (!supported) { setError('Push notifications are not supported in this browser.'); return }
@@ -148,49 +330,229 @@ function NotificationSettings() {
       const perm = await Notification.requestPermission()
       setPermission(perm)
       if (perm !== 'granted') { setError('Permission was not granted.'); return }
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid.data!.publicKey })
-      const json = sub.toJSON()
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid.data!.publicKey })
+      const json = subscription.toJSON()
       await api.post('/api/v1/push/subscriptions', { endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent })
+      setCurrentEndpoint(json.endpoint ?? null)
       setMessage('This device is subscribed.')
-    } catch (e) { setError((e as Error).message) }
+      refreshDevices()
+    } catch (cause) { setError((cause as Error).message) }
   }
+
   async function disable() {
     setError(null); setMessage(null)
     try {
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription()
-      if (sub) { await api.delete('/api/v1/push/subscriptions', { endpoint: sub.endpoint }); await sub.unsubscribe() }
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.getSubscription()
+      if (subscription) {
+        await api.delete('/api/v1/push/subscriptions', { endpoint: subscription.endpoint })
+        await subscription.unsubscribe()
+      }
+      setCurrentEndpoint(null)
       setMessage('This device is unsubscribed.')
-    } catch (e) { setError((e as Error).message) }
+      refreshDevices()
+    } catch (cause) { setError((cause as Error).message) }
   }
+
   async function test() {
     setError(null); setMessage(null)
-    try { const r = await api.post<{ sent: number }>('/api/v1/push/test'); setMessage(`Sent ${r.sent} test notification(s).`) }
-    catch (e) { setError((e as Error).message) }
+    try {
+      const result = await api.post<{ sent: number }>('/api/v1/push/test')
+      setMessage(`Sent ${result.sent} test notification(s).`)
+    } catch (cause) { setError((cause as Error).message) }
   }
+
+  const deviceCount = devices.data?.subscriptions.length ?? 0
+
   return (
-    <div className="data-panel">
-      <h2 className="data-panel__title">Notifications</h2>
-      <p className="form-note">Opt in to web push notifications for flight changes. Permission is requested only when you enable.</p>
-      {!supported && <p role="alert" className="form-error">Push notifications are not supported in this browser.</p>}
-      {supported && <p className="form-note">Permission: {permission}</p>}
-      <div className="actions-row">
-        <button className="btn" type="button" disabled={!supported || permission === 'denied' || vapid.isPending} onClick={() => void enable()}>Enable on this device</button>
-        <button className="btn-outline" type="button" disabled={!supported} onClick={() => void disable()}>Disable on this device</button>
-        <button className="btn-outline" type="button" disabled={!supported || permission !== 'granted'} onClick={() => void test()}>Send test</button>
+    <div className="settings-stack">
+      <div className="data-panel">
+        <h2 className="data-panel__title">Push notifications</h2>
+        <p className="form-note">Opt in to web push notifications for flight changes. Permission is requested only when you enable.</p>
+        {!supported && <p role="alert" className="form-error">Push notifications are not supported in this browser.</p>}
+        {supported && <p className="form-note">Permission: {permission}</p>}
+        <div className="actions-row" style={{ marginTop: 0 }}>
+          <button className="btn" type="button" disabled={!supported || permission === 'denied' || vapid.isPending} onClick={() => void enable()}>Enable on this device</button>
+          <button className="btn-outline" type="button" disabled={!supported} onClick={() => void disable()}>Disable on this device</button>
+          <button className="btn-outline" type="button" disabled={deviceCount === 0} onClick={() => void test()}>Send test</button>
+        </div>
+        {permission === 'denied' && <p role="alert" className="form-error">Permission denied. Enable notifications in browser settings.</p>}
+        {message && <p role="status" className="form-note">{message}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
       </div>
-      {permission === 'denied' && <p role="alert" className="form-error">Permission denied. Enable notifications in browser settings.</p>}
-      {message && <p role="status" className="form-note">{message}</p>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-      <p className="form-note">Anyone with access to this device can see notifications. Flight details in notifications are limited.</p>
+
+      <div className="data-panel">
+        <h2 className="data-panel__title">Subscribed devices</h2>
+        <p className="form-note">Every browser that can receive notifications for this account. Revoke a device you no longer use.</p>
+        {devices.isPending && <div className="skeleton skeleton-card" aria-busy="true" />}
+        {devices.isError && <p role="alert" className="form-error">Could not load subscribed devices. {(devices.error as Error).message}</p>}
+        {devices.data && deviceCount === 0 && <p className="form-note">No devices are subscribed.</p>}
+        {devices.data && deviceCount > 0 && (
+          <ul className="device-list">
+            {devices.data.subscriptions.map((device) => (
+              <li key={device.id} className="device-row">
+                <div className="device-row__body">
+                  <span className="device-row__name">
+                    {describeDevice(device.userAgent)}
+                    {device.endpoint === currentEndpoint && <span className="tag">This device</span>}
+                  </span>
+                  <small>
+                    Added {new Date(device.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+                    {device.lastUsedAt ? ` · last used ${new Date(device.lastUsedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ' · not used yet'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="btn-quiet-danger"
+                  disabled={revoke.isPending && revoke.variables?.id === device.id}
+                  onClick={() => revoke.mutate(device)}
+                  aria-label={`Revoke notifications for ${describeDevice(device.userAgent)}`}
+                >
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }
 
-function DeleteAccount({onDelete,pending}:{onDelete:(pw:string)=>void;pending:boolean}){const [password,setPassword]=useState('');const [open,setOpen]=useState(false);return <form className="data-panel" onSubmit={e=>{e.preventDefault();onDelete(password)}}><h2 className="data-panel__title">Privacy and account</h2><p className="form-note">Deleting your account permanently removes your personal logbook, notes, follows, and trips. The instance owner still has host-level database access.</p>{open?<><div className="field"><label htmlFor="delete-password">Confirm with your password</label><input id="delete-password" className="input" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></div><div className="actions-row"><button className="btn-outline" type="button" onClick={()=>setOpen(false)}>Keep account</button><button className="btn-danger" type="submit" disabled={pending}>{pending?'Deleting…':'Delete my account'}</button></div></>:<button className="btn-danger" type="button" onClick={()=>setOpen(true)}>Delete account</button>}</form>}
+function DeleteAccount({ onDelete, pending }: { onDelete: (password: string) => void; pending: boolean }) {
+  const [password, setPassword] = useState('')
+  const dialogRef = useRef<HTMLDialogElement>(null)
 
-function UserSettings(){const q=useQuery({queryKey:['admin-users'],queryFn:()=>api.get<{users:Array<{id:string;email:string;displayName:string;role:string;deactivatedAt:string|null;createdAt:string}>}>('/api/v1/admin/users')});const qc=useQueryClient();const[error,setError]=useState<string|null>(null);const[email,setEmail]=useState('');const[name,setName]=useState('');const[pw,setPw]=useState('');const[role,setRole]=useState<'user'|'admin'>('user');const create=useMutation({mutationFn:()=>api.post('/api/v1/admin/users',{email,displayName:name,password:pw,role}),onSuccess:()=>{setEmail('');setName('');setPw('');void qc.invalidateQueries({queryKey:['admin-users']})},onError:e=>setError((e as Error).message)});const update=useMutation({mutationFn:({id,deactivated}:{id:string;deactivated:boolean})=>api.patch(`/api/v1/admin/users/${id}`,{deactivated}),onSuccess:()=>void qc.invalidateQueries({queryKey:['admin-users']})});if(q.isPending)return <p>Loading users…</p>;if(q.isError)return <div role="alert" className="form-error">{(q.error as Error).message}</div>;return <div className="settings-stack"><form className="data-panel" onSubmit={e=>{e.preventDefault();setError(null);create.mutate()}}><h2 className="data-panel__title">Add user</h2><div className="field"><label htmlFor="user-name">Name</label><input id="user-name" className="input" required value={name} onChange={e=>setName(e.target.value)}/></div><div className="field"><label htmlFor="user-email">Email</label><input id="user-email" className="input" type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></div><div className="field"><label htmlFor="user-pw">Temporary password</label><input id="user-pw" className="input" type="password" minLength={10} required value={pw} onChange={e=>setPw(e.target.value)}/></div><div className="field"><label htmlFor="user-role">Role</label><select id="user-role" className="select" value={role} onChange={e=>setRole(e.target.value as typeof role)}><option value="user">User</option><option value="admin">Admin</option></select></div>{error&&<p className="form-error" role="alert">{error}</p>}<button className="btn" type="submit" disabled={create.isPending}>Create user</button></form><div className="data-panel"><h2 className="data-panel__title">Instance users</h2><ul className="explore-list">{q.data.users.map(u=><li key={u.id} className="admin-user"><span><strong>{u.displayName}</strong><small>{u.email} · {u.role} · {u.deactivatedAt?'deactivated':'active'}</small></span><button className="btn-outline" type="button" onClick={()=>update.mutate({id:u.id,deactivated:!u.deactivatedAt})}>{u.deactivatedAt?'Reactivate':'Deactivate'}</button></li>)}</ul></div></div>}
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    onDelete(password)
+    dialogRef.current?.close()
+  }
+
+  return (
+    <section className="data-panel">
+      <h2 className="data-panel__title">Privacy and account</h2>
+      <p className="form-note">Deleting your account permanently removes your personal logbook, notes, follows, and trips. The instance owner still has host-level database access.</p>
+      <p className="form-note">Download a complete JSON copy of your account first. The export stays available until the account is deleted.</p>
+      <div className="actions-row" style={{ marginTop: 0 }}>
+        <a className="btn-outline" href="/api/v1/export/account.json" download>
+          Download all my data
+        </a>
+        <button className="btn-outline btn-outline--danger" type="button" onClick={() => dialogRef.current?.showModal()}>
+          Delete account
+        </button>
+      </div>
+      <dialog ref={dialogRef} className="confirm-dialog" aria-labelledby="delete-account-title">
+        <form onSubmit={submit}>
+          <h2 id="delete-account-title">Delete your account?</h2>
+          <p>This cannot be undone. Confirm with your password to delete your logbook, notes, follows and trips.</p>
+          <p><a href="/api/v1/export/account.json" download>Download my data first</a> if you want a copy.</p>
+          <div className="field">
+            <label htmlFor="delete-password">Password</label>
+            <input id="delete-password" className="input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          </div>
+          <div className="actions-row">
+            <button className="btn-outline" type="button" onClick={() => dialogRef.current?.close()}>Keep account</button>
+            <button className="btn-danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete my account'}</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+  )
+}
+
+function UserSettings() {
+  const users = useQuery({
+    queryKey: ['admin-users'],
+    queryFn: () => api.get<{ users: AdminUser[] }>('/api/v1/admin/users'),
+  })
+  const queryClient = useQueryClient()
+  const update = useMutation({
+    mutationFn: ({ id, deactivated }: { id: string; deactivated: boolean }) => api.patch(`/api/v1/admin/users/${id}`, { deactivated }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+  })
+
+  if (users.isPending) return <div className="data-panel"><p>Loading users…</p></div>
+  if (users.isError) return <div role="alert" className="form-error">{(users.error as Error).message}</div>
+
+  return (
+    <div className="settings-stack">
+      <AddUserForm />
+      <div className="data-panel">
+        <h2 className="data-panel__title">Instance users</h2>
+        <ul className="explore-list">
+          {users.data.users.map((user) => (
+            <li key={user.id} className="admin-user">
+              <span>
+                <strong>{user.displayName}</strong>
+                <small>{user.email} · {user.role} · {user.deactivatedAt ? 'deactivated' : 'active'}</small>
+              </span>
+              <button className="btn-outline" type="button" onClick={() => update.mutate({ id: user.id, deactivated: !user.deactivatedAt })}>
+                {user.deactivatedAt ? 'Reactivate' : 'Deactivate'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+type AdminUser = { id: string; email: string; displayName: string; role: string; deactivatedAt: string | null; createdAt: string }
+
+function AddUserForm() {
+  const queryClient = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState<'user' | 'admin'>('user')
+  const create = useMutation({
+    mutationFn: () => api.post('/api/v1/admin/users', { email, displayName: name, password, role }),
+    onSuccess: () => {
+      setEmail('')
+      setName('')
+      setPassword('')
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    },
+    onError: (cause) => setError((cause as Error).message),
+  })
+
+  return (
+    <form
+      className="data-panel"
+      onSubmit={(event) => {
+        event.preventDefault()
+        setError(null)
+        create.mutate()
+      }}
+    >
+      <h2 className="data-panel__title">Add user</h2>
+      <div className="field">
+        <label htmlFor="user-name">Name</label>
+        <input id="user-name" className="input" required value={name} onChange={(event) => setName(event.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="user-email">Email</label>
+        <input id="user-email" className="input" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="user-pw">Temporary password</label>
+        <input id="user-pw" className="input" type="password" minLength={10} required value={password} onChange={(event) => setPassword(event.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="user-role">Role</label>
+        <select id="user-role" className="select" value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="btn" type="submit" disabled={create.isPending}>Create user</button>
+    </form>
+  )
+}
 
 // ProviderSettings is now imported from components/ProviderSettings.tsx
 

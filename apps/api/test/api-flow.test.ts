@@ -96,6 +96,124 @@ test('manual flight creation is private to its owner', { skip: !hasDb }, async (
   assert.equal(otherDetail.statusCode, 404)
 })
 
+test('push devices are listed per account and revocation is owner-only', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const marta = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const admin = await loginAs(app, 'admin@gfloge.demo', 'demo-admin-1')
+  const endpoint = `https://push.example.test/${Date.now()}`
+
+  const created = await app.inject({
+    method: 'POST',
+    url: '/api/v1/push/subscriptions',
+    headers: { cookie: marta },
+    payload: { endpoint, keys: { p256dh: 'test-p256dh', auth: 'test-auth' }, userAgent: 'TestBrowser/1.0' },
+  })
+  assert.equal(created.statusCode, 200, created.body)
+
+  const list = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: marta } })
+  assert.equal(list.statusCode, 200)
+  const mine = (list.json() as { subscriptions: Array<{ id: string; endpoint: string; userAgent: string | null }> }).subscriptions
+  const device = mine.find((row) => row.endpoint === endpoint)
+  assert.ok(device, 'the subscribed device must be listed')
+  assert.equal(device.userAgent, 'TestBrowser/1.0')
+
+  const adminList = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: admin } })
+  assert.equal((adminList.json() as { subscriptions: Array<{ endpoint: string }> }).subscriptions.some((row) => row.endpoint === endpoint), false, 'other accounts must not see the device')
+
+  const stolen = await app.inject({ method: 'DELETE', url: `/api/v1/push/subscriptions/${device.id}`, headers: { cookie: admin } })
+  assert.equal(stolen.statusCode, 404, 'only the owner can revoke a device')
+
+  const removed = await app.inject({ method: 'DELETE', url: `/api/v1/push/subscriptions/${device.id}`, headers: { cookie: marta } })
+  assert.equal(removed.statusCode, 200)
+  const after = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: marta } })
+  assert.equal((after.json() as { subscriptions: Array<{ endpoint: string }> }).subscriptions.some((row) => row.endpoint === endpoint), false)
+})
+
+test('account export contains only the requesting user and no secrets', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const marta = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+
+  const res = await app.inject({ method: 'GET', url: '/api/v1/export/account.json', headers: { cookie: marta } })
+  assert.equal(res.statusCode, 200)
+  assert.match(res.headers['content-disposition'] as string, /attachment/)
+  const body = res.json() as Record<string, unknown> & { account: { email: string }; flights: unknown[] }
+  assert.equal(body.format, 'gfloge.account.v1')
+  assert.ok(body.account.email.includes('marta@'))
+  assert.ok(Array.isArray(body.flights))
+  const serialized = JSON.stringify(body)
+  assert.equal(serialized.includes('passwordHash'), false, 'export must not include password hashes')
+  assert.equal(serialized.includes('tokenHash'), false, 'export must not include hashed share or calendar tokens')
+  assert.equal(serialized.includes('admin@gfloge.demo'), false, 'export must not include other accounts')
+
+  const anonymous = await app.inject({ method: 'GET', url: '/api/v1/export/account.json' })
+  assert.equal(anonymous.statusCode, 401)
+})
+
+test('bulk logbook changes are owner-scoped and delete manual records', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const marta = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const admin = await loginAs(app, 'admin@gfloge.demo', 'demo-admin-1')
+
+  async function createLogged(code: string, dep: string, arr: string) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/manual-flights',
+      headers: { cookie: marta },
+      payload: { flightNumber: code, departureIata: dep, arrivalIata: arr, departureLocal: '2025-07-01T10:00', arrivalLocal: '2025-07-01T11:30' },
+    })
+    assert.equal(created.statusCode, 200, created.body)
+    const { manualFlightId } = created.json() as { manualFlightId: string }
+    const relation = await app.inject({
+      method: 'POST',
+      url: '/api/v1/user-flights',
+      headers: { cookie: marta },
+      payload: { manualFlightId, follow: false, logging: { state: 'flown', cabin: 'none' } },
+    })
+    assert.equal(relation.statusCode, 200, relation.body)
+    return { manualFlightId, userFlightId: (relation.json() as { userFlightId: string }).userFlightId }
+  }
+
+  const first = await createLogged('ZZ 901', 'MUC', 'VIE')
+  const second = await createLogged('ZZ 902', 'VIE', 'MUC')
+
+  const stolen = await app.inject({
+    method: 'POST',
+    url: '/api/v1/user-flights/bulk',
+    headers: { cookie: admin },
+    payload: { ids: [first.userFlightId], cabin: 'business' },
+  })
+  assert.equal(stolen.statusCode, 404, 'another account cannot bulk-edit these rows')
+
+  const updated = await app.inject({
+    method: 'POST',
+    url: '/api/v1/user-flights/bulk',
+    headers: { cookie: marta },
+    payload: { ids: [first.userFlightId, second.userFlightId], cabin: 'business' },
+  })
+  assert.equal(updated.statusCode, 200, updated.body)
+  assert.equal((updated.json() as { updated: number }).updated, 2)
+
+  const logbook = await app.inject({ method: 'GET', url: '/api/v1/logbook', headers: { cookie: marta } })
+  const manual = (logbook.json() as { manual: Array<{ id: string; cabin: string }> }).manual
+  assert.equal(manual.find((row) => row.id === first.userFlightId)?.cabin, 'business')
+  assert.equal(manual.find((row) => row.id === second.userFlightId)?.cabin, 'business')
+
+  const deleted = await app.inject({
+    method: 'POST',
+    url: '/api/v1/user-flights/bulk',
+    headers: { cookie: marta },
+    payload: { ids: [first.userFlightId, second.userFlightId], delete: true },
+  })
+  assert.equal(deleted.statusCode, 200, deleted.body)
+  assert.equal((deleted.json() as { deleted: number }).deleted, 2)
+
+  const gone = await app.inject({ method: 'GET', url: `/api/v1/flights/manual:${first.manualFlightId}`, headers: { cookie: marta } })
+  assert.equal(gone.statusCode, 404, 'deleting a relation removes its private manual record')
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

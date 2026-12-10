@@ -1,10 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { calendarFeeds, trips, userFlights } from '@gfloge/db'
-import type { Db } from '@gfloge/db'
 import { newSessionToken, hashToken } from '../crypto.js'
 import { flightsById, manualFlightsById } from '../flights-read.js'
-import type { FlightRead } from '@gfloge/shared'
 
 function requireUser(req: FastifyRequest): { id: string } {
   return req.user as { id: string }
@@ -31,18 +29,10 @@ function utcStamp(iso: string): string {
   return new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 }
 
-function formatDurationMinutes(dep: string, arr: string): string {
-  const ms = Date.parse(arr) - Date.parse(dep)
-  if (!Number.isFinite(ms) || ms < 0) return ''
-  const h = Math.floor(ms / 3600000)
-  const m = Math.floor((ms % 3600000) / 60000)
-  return `${h}h ${m}m`
-}
-
 export function registerCalendarRoutes(app: FastifyInstance): void {
   const db = app.db
 
-  app.post('/api/v1/calendar/feed', async (req, reply) => {
+  app.post('/api/v1/calendar/feed', async (req) => {
     const user = requireUser(req)
     // Revoke any existing active feeds so regeneration is clean.
     await db.update(calendarFeeds).set({ revokedAt: new Date() }).where(and(eq(calendarFeeds.userId, user.id), isNull(calendarFeeds.revokedAt)))

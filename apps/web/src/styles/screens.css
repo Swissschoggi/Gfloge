@@ -585,6 +585,59 @@
   gap: var(--space-xs);
 }
 
+/* Segmented control: one pill, sliding indicator, no second blue button. */
+.segmented {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  padding: var(--space-3xs);
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.segmented__indicator {
+  position: absolute;
+  top: var(--space-3xs);
+  bottom: var(--space-3xs);
+  left: var(--space-3xs);
+  width: calc(50% - var(--space-3xs));
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: transform var(--dur) var(--ease);
+}
+
+.segmented__indicator[data-position="log"] {
+  transform: translateX(100%);
+}
+
+.segmented__option {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 var(--space-m);
+  border-radius: var(--radius-pill);
+  color: var(--ink-3);
+  font-size: var(--step--1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.segmented__option[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.segmented__option:hover {
+  color: var(--ink);
+}
+
 .add-flight-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(21rem, .85fr);
@@ -615,7 +668,11 @@
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(12rem, 1.2fr) auto;
   gap: var(--space-m);
-  align-items: end;
+  align-items: start;
+}
+
+.flight-lookup-form > .btn {
+  align-self: end;
 }
 
 .flight-lookup-form .field {
@@ -831,7 +888,7 @@
   border: 0;
 }
 
-.combobox-list button {
+.combobox-list [role="option"] {
   display: grid;
   grid-template-columns: 3.5rem minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-s);
@@ -841,28 +898,32 @@
   padding: var(--space-xs) var(--space-s);
   text-align: left;
   border-radius: var(--radius-input);
+  cursor: pointer;
 }
 
-.combobox-list button span:first-child {
+.combobox-list [role="option"] span:first-child {
   font-weight: 700;
 }
 
-.combobox-list button small {
+.combobox-list [role="option"] small {
   color: var(--ink-3);
   font-size: var(--step--2);
 }
 
-.combobox-list li[aria-selected="true"]>button,
-.combobox-option--highlighted {
+.combobox-list li[aria-selected="true"] {
   background: var(--surface-2);
 }
 
 .airport-combobox,
 .airline-combobox,
+.country-combobox,
 .airport-picker {
   display: grid;
   gap: var(--space-xs);
 }
+
+.country-combobox { position: relative; }
+.country-combobox .combobox-list { position: absolute; top: 100%; z-index: var(--z-popover); width: min(30rem, 100%); }
 
 .airport-picker {
   margin: 0 0 var(--space-m);
@@ -1719,50 +1780,6 @@
 }
 
 /* =========================================================
-   TRIPS
-   ========================================================= */
-.trips-page {
-  gap: var(--space-l);
-}
-
-.trips-heading h1 {
-  font-size: var(--step-4);
-}
-
-.trip-form-heading {
-  gap: var(--space-s);
-}
-
-.trip-form-heading span {
-  margin-left: auto;
-  color: var(--ink-3);
-  font-size: var(--step--1);
-}
-
-display: flex;
-align-items: baseline;
-justify-content: space-between;
-gap: var(--space-s);
-padding-bottom: var(--space-s);
-}
-
-.trip-form-heading h2 {
-  font-size: var(--step-2);
-  letter-spacing: var(--tracking-display);
-}
-
-.field-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-m);
-}
-
-.trip-picker small {
-  color: var(--ink-3);
-  font-size: var(--step--1);
-}
-
-/* =========================================================
    SETTINGS
    ========================================================= */
 .settings-page {
@@ -1839,6 +1856,13 @@ padding-bottom: var(--space-s);
   background: var(--surface-2);
   box-shadow: none;
 }
+
+.device-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
+.device-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); padding: var(--space-s) 0; border-bottom: 1px solid var(--line); }
+.device-row:last-child { border-bottom: 0; }
+.device-row__body { display: grid; gap: 2px; min-width: 0; }
+.device-row__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); font-weight: 600; }
+.device-row small { color: var(--ink-3); font-size: var(--step--2); }
 
 .admin-user {
   display: flex;
@@ -2417,6 +2441,88 @@ padding-bottom: var(--space-s);
 
 .travel-risk-page {
   gap: var(--space-l);
+}
+
+.upcoming-destinations { display: grid; gap: var(--space-2xs); }
+.upcoming-destinations__title { color: var(--ink-3); font-size: var(--step--1); font-weight: 600; }
+
+.risk-card__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-s) var(--space-m);
+}
+
+.risk-card__score {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  max-width: none;
+}
+
+.risk-card__value {
+  font-size: var(--step-5);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: var(--tracking-display);
+}
+
+.risk-card__scale {
+  color: var(--ink-3);
+  font-size: var(--step-1);
+  font-weight: 600;
+}
+
+.risk-card__tier {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  font-weight: 600;
+  max-width: none;
+}
+
+.risk-card__glyph {
+  color: var(--ink);
+}
+
+.risk-meter {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2xs);
+  margin: var(--space-2xs) 0 var(--space-s);
+  padding: 0;
+  list-style: none;
+}
+
+.risk-meter__step {
+  display: grid;
+  gap: 4px;
+}
+
+.risk-meter__bar {
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+}
+
+.risk-meter__bar--filled {
+  background: var(--ink);
+}
+
+.risk-meter__label {
+  color: var(--ink-3);
+  font-size: var(--step--2);
+}
+
+.risk-meter__step[aria-current="true"] .risk-meter__label {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* Board map footer stays on one line so it never collides with the floating card */

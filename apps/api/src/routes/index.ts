@@ -1,7 +1,7 @@
 // Domain routes: board, airport/airline lookup, flight lookup/creation,
 // user flight relations, positions, alerts, stats, CSV export, admin providers.
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   airports,
   flights,
@@ -10,10 +10,15 @@ import {
   trips,
   userFlights,
   refCountries,
+  users,
+  shareLinks,
+  calendarFeeds,
+  pushSubscriptions,
 } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
 import {
   addUserFlightSchema,
+  bulkUserFlightSchema,
   distanceKm,
   flightSearchSchema,
   localToUtc,
@@ -509,6 +514,48 @@ export function registerDomainRoutes(app: FastifyInstance): void {
     return { ok: true }
   })
 
+  // Bulk changes for post-import cleanup. Ownership is checked for every id
+  // before anything is written, so a mistaken/forged id never partially applies.
+  app.post('/api/v1/user-flights/bulk', { config: { rateLimit: { max: 30, timeWindow: 60_000 } } }, async (req, reply) => {
+    const parsed = bulkUserFlightSchema.safeParse(req.body)
+    if (!parsed.success) {
+      return reply.code(400).send({ error: { code: 'validation', message: parsed.error.issues[0]?.message ?? 'Invalid bulk request.' } })
+    }
+    const userId = requireUser(req).id
+    const ids = [...new Set(parsed.data.ids)]
+    const rows = await db
+      .select()
+      .from(userFlights)
+      .where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+    if (rows.length !== ids.length) {
+      return reply.code(404).send({ error: { code: 'not_found', message: 'Some of those flights are not in your logbook.' } })
+    }
+
+    if (parsed.data.delete) {
+      await db.delete(userFlights).where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+      const manualIds = rows.map((row) => row.manualFlightId).filter((value): value is string => !!value)
+      if (manualIds.length > 0) {
+        await db.delete(manualFlights).where(and(eq(manualFlights.userId, userId), inArray(manualFlights.id, manualIds)))
+      }
+      return { deleted: rows.length }
+    }
+
+    if (parsed.data.tripId !== undefined && parsed.data.tripId !== null) {
+      const trip = await db
+        .select({ id: trips.id })
+        .from(trips)
+        .where(and(eq(trips.id, parsed.data.tripId), eq(trips.userId, userId)))
+        .limit(1)
+      if (!trip[0]) return reply.code(404).send({ error: { code: 'not_found', message: 'That trip does not belong to your account.' } })
+    }
+
+    const update: Partial<typeof userFlights.$inferInsert> = { updatedAt: new Date() }
+    if (parsed.data.cabin !== undefined) update.cabin = parsed.data.cabin
+    if (parsed.data.tripId !== undefined) update.tripId = parsed.data.tripId
+    await db.update(userFlights).set(update).where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+    return { updated: rows.length }
+  })
+
   // ----- Flight detail -----
 
   app.get('/api/v1/flights/:id', async (req, reply) => {
@@ -647,8 +694,75 @@ export function registerDomainRoutes(app: FastifyInstance): void {
     return stats
   })
 
-  app.get('/api/v1/export/logbook.csv', async (req, reply) => {
+  // Full personal-data export. Deliberately scoped to the signed-in account:
+  // no other users' rows, no provider credentials and no hashed tokens.
+  app.get('/api/v1/export/account.json', async (req, reply) => {
     const userId = requireUser(req).id
+    const [items, accountRows, tripRows, shareRows, calendarRows, pushRows] = await Promise.all([
+      buildUserFlightItems(db, userId),
+      db
+        .select({
+          email: users.email,
+          displayName: users.displayName,
+          role: users.role,
+          createdAt: users.createdAt,
+          units: users.units,
+          timezoneDisplay: users.timezoneDisplay,
+          themeOverride: users.themeOverride,
+          notificationPrefs: users.notificationPrefs,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1),
+      db.select().from(trips).where(eq(trips.userId, userId)),
+      db
+        .select({
+          id: shareLinks.id,
+          resourceType: shareLinks.resourceType,
+          resourceId: shareLinks.resourceId,
+          createdAt: shareLinks.createdAt,
+          revokedAt: shareLinks.revokedAt,
+          expiresAt: shareLinks.expiresAt,
+        })
+        .from(shareLinks)
+        .where(eq(shareLinks.userId, userId)),
+      db
+        .select({ id: calendarFeeds.id, createdAt: calendarFeeds.createdAt, revokedAt: calendarFeeds.revokedAt })
+        .from(calendarFeeds)
+        .where(eq(calendarFeeds.userId, userId)),
+      db
+        .select({
+          id: pushSubscriptions.id,
+          userAgent: pushSubscriptions.userAgent,
+          createdAt: pushSubscriptions.createdAt,
+          lastUsedAt: pushSubscriptions.lastUsedAt,
+        })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, userId)),
+    ])
+    const account = accountRows[0]
+    if (!account) return reply.code(404).send({ error: { code: 'not_found', message: 'Account not found.' } })
+    reply.header('content-type', 'application/json; charset=utf-8')
+    reply.header('content-disposition', `attachment; filename="gfloge-account-${new Date().toISOString().slice(0, 10)}.json"`)
+    return {
+      exportedAt: new Date().toISOString(),
+      format: 'gfloge.account.v1',
+      account: { email: account.email, displayName: account.displayName, role: account.role, createdAt: account.createdAt },
+      preferences: {
+        units: account.units,
+        timezoneDisplay: account.timezoneDisplay,
+        themeOverride: account.themeOverride,
+        notificationPrefs: account.notificationPrefs,
+      },
+      flights: items,
+      trips: tripRows,
+      shareLinks: shareRows,
+      calendarFeeds: calendarRows,
+      pushDevices: pushRows,
+    }
+  })
+
+  app.get('/api/v1/export/logbook.csv', async (req, reply) => {    const userId = requireUser(req).id
     const items = await buildUserFlightItems(db, userId)
     const flown = items
       .filter((it) => it.role === 'logged' && it.loggedState === 'flown')

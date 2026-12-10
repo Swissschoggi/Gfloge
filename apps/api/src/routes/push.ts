@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { instanceSettings, pushSubscriptions, users, userFlights, flights, manualFlights, notificationDeliveries, flightNotificationState } from '@gfloge/db'
+import { instanceSettings, pushSubscriptions, users, userFlights, notificationDeliveries, flightNotificationState } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
 import webpush from 'web-push'
 import { flightsById, manualFlightsById } from '../flights-read.js'
@@ -56,7 +56,45 @@ export function registerPushRoutes(app: FastifyInstance): void {
     return { ok: true }
   })
 
-  app.post('/api/v1/push/test', async (req, reply) => {
+  // Device management: list every browser this account has subscribed so a
+  // lost phone can be revoked from another device.
+  app.get('/api/v1/push/subscriptions', async (req) => {
+    const user = requireUser(req)
+    const rows = await db
+      .select({
+        id: pushSubscriptions.id,
+        endpoint: pushSubscriptions.endpoint,
+        userAgent: pushSubscriptions.userAgent,
+        createdAt: pushSubscriptions.createdAt,
+        lastUsedAt: pushSubscriptions.lastUsedAt,
+        failureCount: pushSubscriptions.failureCount,
+      })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, user.id))
+      .orderBy(desc(pushSubscriptions.createdAt))
+    return {
+      subscriptions: rows.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+        lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+      })),
+    }
+  })
+
+  app.delete('/api/v1/push/subscriptions/:id', async (req, reply) => {
+    const user = requireUser(req)
+    const id = String((req.params as Record<string, string>).id)
+    const rows = await db
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.userId, user.id)))
+      .limit(1)
+    if (!rows[0]) return reply.code(404).send({ error: { code: 'not_found', message: 'No subscription of yours matches.' } })
+    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, id))
+    return { ok: true }
+  })
+
+  app.post('/api/v1/push/test', async (req) => {
     const user = requireUser(req)
     const keys = await getVapidKeys(db)
     webpush.setVapidDetails('mailto:admin@gfloge.local', keys.publicKey, keys.privateKey)
@@ -66,7 +104,7 @@ export function registerPushRoutes(app: FastifyInstance): void {
       try {
         await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ title: 'Gfloge test', body: 'Notifications are working.' }))
         sent++
-      } catch (err) {
+      } catch {
         await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id))
       }
     }

@@ -2,6 +2,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend { padding: 0; }
 html { height: 100%; -webkit-text-size-adjust: 100%; scroll-padding-top: 5.5rem; background: var(--bg); }
 
 body {
@@ -82,11 +84,17 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .btn-outline { background: transparent; color: var(--ink); border-color: color-mix(in srgb, var(--ink) 40%, transparent); }
 .btn-outline:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--ink); }
 
+.btn-outline--danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.btn-outline--danger:hover { background: color-mix(in srgb, var(--danger) 8%, transparent); border-color: var(--danger); }
+
 .btn-ghost { background: transparent; color: var(--ink-2); padding-inline: 1rem; }
 .btn-ghost:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger) 86%, #000); }
+
+.btn-quiet { min-height: 36px; padding: 0.25rem 0.75rem; border-radius: var(--radius-pill); color: var(--ink-3); font-size: var(--step--1); font-weight: 500; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.btn-quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 
 .btn-quiet-danger {
   min-height: 36px; padding: 0.25rem 0.75rem; border-radius: var(--radius-pill);
@@ -138,6 +146,20 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 /* ===== Search + chips ===== */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+
+/* Bulk actions on the logbook */
+.bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--space-s) var(--space-m);
+  padding: var(--space-s) var(--space-m);
+  border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--surface-2);
+}
+.bulk-bar__count { margin: 0; max-width: none; font-size: var(--step--1); font-weight: 600; }
+.bulk-bar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.bulk-bar .select { min-height: 44px; }
+.logtable__select { width: 2.5rem; }
+.logtable__select input { width: 20px; height: 20px; accent-color: var(--accent); }
+table.logtable tbody tr.logtable__row--selected { background: var(--accent-soft); }
 .searchfield { position: relative; flex: 1 1 18rem; min-width: 0; color: var(--ink-3); }
 .searchfield svg { position: absolute; inset-block: 0; inset-inline-start: var(--space-m); margin-block: auto; pointer-events: none; }
 .searchfield input {
@@ -288,10 +310,36 @@ table.logtable th:last-child, table.logtable td:last-child { padding-inline-end:
 .skeleton-card { height: 72px; margin-bottom: var(--space-2xs); }
 
 .logbook-cards { display: grid; gap: var(--space-2xs); }
-.logbook-card { display: grid; grid-template-columns: 90px 1fr 1fr 1fr; gap: var(--space-2xs); align-items: center; padding: 12px 16px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); text-decoration: none; color: inherit; }
+.logbook-card { position: relative; display: grid; grid-template-columns: 90px 1fr 1fr 1fr auto; gap: var(--space-2xs); align-items: center; padding: 12px 16px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); text-decoration: none; color: inherit; transition: background-color var(--dur-fast) var(--ease); }
+.logbook-card:hover { background: var(--surface-2); }
+.logbook-card__link { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
+.logbook-card__link:hover { text-decoration: none; }
 .logbook-card__date { font-family: var(--font-mono); font-size: var(--step--1); color: var(--ink-3); }
 .logbook-card__code { font-weight: 600; }
 .logbook-card__route { font-family: var(--font-mono); }
 .logbook-card__meta { font-size: var(--step--2); color: var(--ink-3); }
+.logbook-card__edit { position: relative; z-index: 2; min-height: 36px; padding: 0 0.75rem; border-radius: var(--radius-pill); color: var(--ink-3); font-size: var(--step--1); font-weight: 600; }
+.logbook-card__edit:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.logtable__actions { display: flex; gap: var(--space-s); align-items: center; justify-content: flex-end; }
+.log-edit-dialog { width: min(30rem, calc(100vw - 2rem)); }
 .view-toggle { display: flex; gap: var(--space-3xs); }
-@media (max-width: 768px) { .logbook-card { grid-template-columns: 1fr 1fr; } .logbook-card__meta { grid-column: 1 / -1; } }
+@media (max-width: 768px) { .logbook-card { grid-template-columns: 1fr 1fr auto; } .logbook-card__meta { grid-column: 1 / -2; } }
+
+/* ===== Print: the logbook is the artifact ===== */
+@media print {
+  html, body { background: #fff !important; color: #000 !important; }
+  .navwrap, .tabbar, .skip-link, .announce, .toolbar, .pagehead__actions,
+  .view-toggle, .activity-feed, .confirm-dialog, .back-link, .skeleton { display: none !important; }
+  .main, .main__inner, .page { max-width: none; padding: 0; margin: 0; }
+  .logbook-masthead { border: 0; padding-bottom: 6mm; }
+  .eyebrow { display: none; }
+  a { color: #000; text-decoration: none; }
+  .data-panel, .logtable-wrap, .stattile { border: 1px solid #ddd; box-shadow: none; background: #fff; }
+  .logtable-wrap { overflow: visible; }
+  table.logtable { font-size: 9.5pt; }
+  table.logtable th { background: #f2f2f2 !important; color: #000 !important; }
+  table.logtable th:last-child, table.logtable td:last-child { display: none; }
+  table.logtable .logtable__select { display: none; }
+  tr, .data-panel { break-inside: avoid; }
+  @page { margin: 14mm; }
+}
