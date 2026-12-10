@@ -100,7 +100,8 @@ export function TravelRiskPage() {
         </section>
       )}
 
-      <div style={{ marginBottom: 'var(--space-m)' }}>
+      <div className="field">
+        <label htmlFor="tr-country">Country</label>
         <Combobox
           id="tr-country"
           label="Country"

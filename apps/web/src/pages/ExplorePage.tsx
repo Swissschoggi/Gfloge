@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { localToUtc } from '@gfloge/shared'
 import type { AirportSearchResult, FlightDiscoveryOffer, FlightDiscoveryResult } from '@gfloge/shared'
 import { api } from '../api/client'
 import { Combobox } from '../components/Combobox'
@@ -16,6 +17,53 @@ function parseTimeToHHMM(text?: string): string | null {
   if (meridiem === 'AM' && hours === 12) hours = 0
   if (meridiem === 'PM' && hours !== 12) hours += 12
   return `${String(hours).padStart(2, '0')}:${minutes}`
+}
+
+function addDays(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+function dateInTimeZone(instant: Date, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant)
+  } catch {
+    return instant.toISOString().slice(0, 10)
+  }
+}
+
+/**
+ * Work out the local arrival date. Offers list only local clock times, so a
+ * multi-day itinerary is ambiguous from the times alone. When the offer gives
+ * a total duration, convert departure to an instant and add it: that is exact
+ * regardless of how many overnight legs or layovers there are. Without a
+ * duration, fall back to the first date whose arrival clock time is after
+ * departure (handles one or more nights).
+ */
+function inferArrivalDate(
+  outboundDate: string,
+  depTime: string,
+  arrTime: string,
+  durationMinutes: number | undefined,
+  departureTz: string | null,
+  arrivalTz: string | null
+): string {
+  if (typeof durationMinutes === 'number' && durationMinutes > 0 && departureTz && arrivalTz) {
+    try {
+      const departure = localToUtc(`${outboundDate}T${depTime}`, departureTz)
+      if (!Number.isNaN(departure.getTime())) {
+        return dateInTimeZone(new Date(departure.getTime() + durationMinutes * 60_000), arrivalTz)
+      }
+    } catch {
+      // Fall through to the clock-time heuristic.
+    }
+  }
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const day = addDays(outboundDate, offset)
+    if (`${day}T${arrTime}` > `${outboundDate}T${depTime}`) return day
+  }
+  return addDays(outboundDate, 1)
 }
 
 function formatDurationMinutes(minutes: number | undefined): string {
@@ -133,12 +181,7 @@ function OfferCard({
       setError('This offer is missing departure or arrival times, so it cannot be added as a planned trip.')
       return
     }
-    let arrivalDate = outboundDate
-    if (arrTime <= depTime) {
-      const next = new Date(outboundDate)
-      next.setDate(next.getDate() + 1)
-      arrivalDate = next.toISOString().slice(0, 10)
-    }
+    const arrivalDate = inferArrivalDate(outboundDate, depTime, arrTime, offer.total_duration, origin.tz ?? null, destination.tz ?? null)
     setAdding(true)
     try {
       const createdFlight = await api.post<{ manualFlightId: string }>('/api/v1/manual-flights', {

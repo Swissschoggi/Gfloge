@@ -668,7 +668,11 @@
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(12rem, 1.2fr) auto;
   gap: var(--space-m);
-  align-items: end;
+  align-items: start;
+}
+
+.flight-lookup-form > .btn {
+  align-self: end;
 }
 
 .flight-lookup-form .field {

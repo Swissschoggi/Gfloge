@@ -320,7 +320,7 @@ function Group({
                 </td>
                 <td className="logtable__note" data-label="Note">{it.note ?? ''}</td>
                 <td className="logtable__actions">
-                  <button type="button" className="quietlink" onClick={() => onEdit(it)} aria-label={`Edit ${it.flight.flightCode}`}>
+                  <button type="button" className="btn-quiet" onClick={() => onEdit(it)} aria-label={`Edit ${it.flight.flightCode}`}>
                     Edit
                   </button>
                   <button type="button" className="btn-quiet-danger" disabled={deleting} onClick={() => onDelete(it)} aria-label={`Remove ${it.flight.flightCode} from your logbook`}>
@@ -339,6 +339,14 @@ function Group({
 function flightDate(f: FlightRead): string {
   const iso = f.actualDeparture ?? f.scheduledDeparture
   return new Date(iso).toISOString().slice(0, 10)
+}
+
+const CABIN_LABELS: Record<Cabin, string> = {
+  none: 'Not recorded',
+  eco: 'Economy',
+  premium: 'Premium economy',
+  business: 'Business',
+  first: 'First',
 }
 
 function YearInReview({ items }: { items: UserFlightItem[] }) {
@@ -415,7 +423,7 @@ function LogEntryForm({
         <label htmlFor="edit-cabin">Cabin</label>
         <select id="edit-cabin" className="select" value={cabin} onChange={(event) => setCabin(event.target.value as Cabin)}>
           {CABIN_CLASSES.map((value) => (
-            <option key={value} value={value}>{value === 'none' ? 'Not recorded' : value}</option>
+            <option key={value} value={value}>{CABIN_LABELS[value]}</option>
           ))}
         </select>
       </div>

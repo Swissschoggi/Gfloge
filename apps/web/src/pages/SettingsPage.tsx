@@ -368,7 +368,7 @@ function NotificationSettings() {
   return (
     <div className="settings-stack">
       <div className="data-panel">
-        <h2 className="data-panel__title">Notifications</h2>
+        <h2 className="data-panel__title">Push notifications</h2>
         <p className="form-note">Opt in to web push notifications for flight changes. Permission is requested only when you enable.</p>
         {!supported && <p role="alert" className="form-error">Push notifications are not supported in this browser.</p>}
         {supported && <p className="form-note">Permission: {permission}</p>}
