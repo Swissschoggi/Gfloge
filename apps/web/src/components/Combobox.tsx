@@ -17,6 +17,10 @@ type ComboboxProps<T extends ComboboxOption> = {
   placeholder?: string
   clearLabel: string
   className?: string
+  /** Shown under the input when the query has no matches. */
+  emptyMessage?: ReactNode
+  /** Suppresses the empty message while a remote lookup is in flight. */
+  loading?: boolean
   /**
    * Controlled search text for remote lookups. When set, options are assumed to
    * be already filtered by the server and are rendered as received.
@@ -44,6 +48,8 @@ export function Combobox<T extends ComboboxOption>({
   className,
   query,
   onQueryChange,
+  emptyMessage,
+  loading = false,
 }: ComboboxProps<T>) {
   const controlled = query !== undefined
   const [internalQuery, setInternalQuery] = useState('')
@@ -123,6 +129,7 @@ export function Combobox<T extends ComboboxOption>({
   }
 
   const showList = open && !value && search.trim().length > 0 && filtered.length > 0
+  const showEmpty = open && !value && search.trim().length > 0 && filtered.length === 0 && !loading
   const activeOptionId = highlightedIndex < filtered.length ? `${id}-option-${highlightedIndex}` : undefined
 
   return (
@@ -170,6 +177,9 @@ export function Combobox<T extends ComboboxOption>({
             </li>
           ))}
         </ul>
+      )}
+      {showEmpty && emptyMessage && (
+        <p className="combobox-empty" role="status">{emptyMessage}</p>
       )}
       {value && (
         <button type="button" className="quietlink" onClick={() => { onChange(null); setQuery('') }}>

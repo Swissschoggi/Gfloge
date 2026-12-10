@@ -19,12 +19,18 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
       const idx = (name: string) => header.indexOf(name)
       const iIcao = idx('ident'), iIata = idx('iata_code'), iName = idx('name'), iCity = idx('municipality'), iCountry = idx('iso_country'), iLat = idx('latitude_deg'), iLon = idx('longitude_deg'), iTz = idx('tz'), iType = idx('type')
       await db.delete(refAirports)
+      let pending: Array<typeof refAirports.$inferInsert> = []
+      const flush = async () => {
+        if (!pending.length) return
+        await db.insert(refAirports).values(pending).onConflictDoNothing()
+        pending = []
+      }
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i])
         const icao = cols[iIcao]
         if (!icao) continue
         if (iType >= 0 && (cols[iType] === 'closed')) continue
-        await db.insert(refAirports).values({
+        pending.push({
           icao,
           iata: cols[iIata] || null,
           name: cols[iName] || icao,
@@ -36,9 +42,11 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
           tz: resolveAirportTimeZoneByCodes(icao, cols[iIata] || null, iTz >= 0 ? (cols[iTz] || null) : null),
           active: true,
           source: 'ourairports',
-        }).onConflictDoNothing()
+        })
         count++
+        if (pending.length >= 500) await flush()
       }
+      await flush()
     } else if (key === 'airlines') {
       // OurAirports airlines.csv
       const url = 'https://raw.githubusercontent.com/jpatokal/openflights/master/data/airlines.dat'
@@ -48,11 +56,17 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
       await db.update(referenceDatasets).set({ status: 'verifying', updatedAt: new Date() }).where(eq(referenceDatasets.key, key))
       const lines = text.split(/\r?\n/).filter(Boolean)
       await db.delete(refAirlines)
+      let pending: Array<typeof refAirlines.$inferInsert> = []
+      const flush = async () => {
+        if (!pending.length) return
+        await db.insert(refAirlines).values(pending).onConflictDoNothing()
+        pending = []
+      }
       for (let i = 0; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i])
         const name = cols[1]
         if (!name) continue
-        await db.insert(refAirlines).values({
+        pending.push({
           iata: cols[3] && cols[3] !== '\\N' ? cols[3] : null,
           icao: cols[4] && cols[4] !== '\\N' ? cols[4] : null,
           name,
@@ -62,7 +76,9 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
           source: 'openflights',
         })
         count++
+        if (pending.length >= 500) await flush()
       }
+      await flush()
     } else if (key === 'aircraft_types') {
       const url = 'https://raw.githubusercontent.com/rikgale/ICAOList/master/ICAOList.csv'
       const res = await fetch(url)
@@ -72,6 +88,12 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
       const lines = text.split(/\r?\n/).filter(Boolean)
       // skip header
       await db.delete(refAircraftTypes)
+      let pending: Array<typeof refAircraftTypes.$inferInsert> = []
+      const flush = async () => {
+        if (!pending.length) return
+        await db.insert(refAircraftTypes).values(pending).onConflictDoNothing()
+        pending = []
+      }
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i])
         if (cols.length < 4) continue
@@ -82,7 +104,7 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
         const manufacturer = parts[0]?.trim() || null
         const model = parts.slice(1).join(',').trim() || null
         const name = model ? `${manufacturer ?? ''} ${model}`.trim() : (manufacturer ?? icao)
-        await db.insert(refAircraftTypes).values({
+        pending.push({
           icaoType: icao,
           iataType: null,
           manufacturer,
@@ -90,9 +112,11 @@ export async function installReferenceDataset(db: Db, key: string): Promise<void
           category: cols[1]?.trim() || null,
           wake: null,
           source: 'rikgale',
-        }).onConflictDoNothing()
+        })
         count++
+        if (pending.length >= 500) await flush()
       }
+      await flush()
     } else if (key === 'countries') {
       const url = 'https://raw.githubusercontent.com/lukes/ISO-3166-Countries-with-Regional-Codes/master/all/all.json'
       const res = await fetch(url)

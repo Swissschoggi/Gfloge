@@ -2,7 +2,7 @@
 import { runMigrations } from '@gfloge/db/migrate'
 import { buildServer } from './app.js'
 import { loadConfig } from '@gfloge/shared/config'
-import { isEmptyInstance, seedAdminOnly, seedDemoInstance } from './seed.js'
+import { isEmptyInstance, seedAdminOnly, seedDemoInstance, seedReferenceData } from './seed.js'
 import { closeDb, createDb } from '@gfloge/db'
 
 async function main(): Promise<void> {
@@ -25,6 +25,11 @@ async function main(): Promise<void> {
       console.log('[gfloge/api] empty instance: open /setup in the app to create the administrator')
     }
   }
+  // Always ensure the bundled airport/airline set exists, not just in demo
+  // mode: a fresh non-demo instance otherwise has no airport picker data at all
+  // until an administrator installs the full reference datasets.
+  await seedReferenceData(db)
+  console.log('[gfloge/api] bundled reference data ensured')
   await closeDb()
   await runAndClose()
 }

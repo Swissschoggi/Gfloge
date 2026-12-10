@@ -670,7 +670,7 @@ function ReferenceData() {
     <div className="settings-stack">
       <div className="data-panel">
         <h2 className="data-panel__title">Reference data</h2>
-        <p className="form-note">Instance-wide lookup tables used for airline, airport and aircraft resolution. Separate from historical flight archives.</p>
+        <p className="form-note">Instance-wide lookup tables used for airline, airport and aircraft resolution. Separate from historical flight archives. Install Airports and Airlines first: the pickers stay nearly empty without them.</p>
       </div>
       {q.data.datasets.map((d) => (
         <div className="data-panel" key={d.key}>

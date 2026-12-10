@@ -413,6 +413,8 @@ function AirportCombobox({ id, label, value, onChange }: {
       options={results.data ?? []}
       query={query}
       onQueryChange={setQuery}
+      loading={results.isFetching || query !== debounced}
+      emptyMessage={<>No airport matches. Missing airports need the <Link to="/settings?tab=reference">Airports reference dataset</Link>.</>}
       getValueLabel={(airport) => `${airport.iata ?? airport.icao ?? ''} · ${airport.name}`}
       getSearchText={(airport) => [airport.iata, airport.icao, airport.name, airport.city, airport.country].filter(Boolean).join(' ')}
       renderOption={(airport) => (
@@ -573,6 +575,7 @@ function ManualFlightForm({
         selected={depAirport}
         setSelected={setDepAirport}
         options={depAirports.data ?? []}
+        loading={depAirports.isFetching || depSearch !== depDebounced}
       />
       <AirportPicker
         id="arr"
@@ -582,6 +585,7 @@ function ManualFlightForm({
         selected={arrAirport}
         setSelected={setArrAirport}
         options={arrAirports.data ?? []}
+        loading={arrAirports.isFetching || arrSearch !== arrDebounced}
       />
 
       <div className="manual-flight-fields">
@@ -618,6 +622,7 @@ function AirportPicker({
   selected,
   setSelected,
   options,
+  loading = false,
 }: {
   id: string
   label: string
@@ -626,6 +631,7 @@ function AirportPicker({
   selected: AirportSearchResult | null
   setSelected: (value: AirportSearchResult | null) => void
   options: AirportSearchResult[]
+  loading?: boolean
 }) {
   return (
     <fieldset className="airport-picker">
@@ -649,6 +655,8 @@ function AirportPicker({
         )}
         placeholder="City, airport name or IATA/ICAO code"
         clearLabel="Clear airport"
+        loading={loading}
+        emptyMessage={<>No airport matches. Install the <Link to="/settings?tab=reference">Airports reference dataset</Link>.</>}
       />
       {selected && <p className="form-note">Selected {selected.iata ?? selected.icao}.</p>}
     </fieldset>

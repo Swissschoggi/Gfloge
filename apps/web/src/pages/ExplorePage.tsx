@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { localToUtc } from '@gfloge/shared'
 import type { AirportSearchResult, FlightDiscoveryOffer, FlightDiscoveryResult } from '@gfloge/shared'
+import { Link } from 'react-router'
 import { api } from '../api/client'
 import { Combobox } from '../components/Combobox'
 
@@ -131,6 +132,8 @@ function AirportAutocomplete({
         )}
         placeholder="City, airport name or IATA/ICAO code"
         clearLabel="Clear"
+        loading={results.isFetching}
+        emptyMessage={<>No airport matches. Install the <Link to="/settings?tab=reference">Airports reference dataset</Link>.</>}
       />
     </fieldset>
   )
