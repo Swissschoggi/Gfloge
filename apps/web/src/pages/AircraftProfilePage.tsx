@@ -9,8 +9,8 @@ import { AtlasSurface, toAtlasAirport } from '../components/FlightAtlas'
 
 type AircraftProfile = {
   registration: string
-  aircraft: { source: string; fetchedAt: string } | null
-  type: { icaoType: string | null; iataType: string | null; manufacturer: string | null; name: string; family: string | null } | null
+  aircraft: { source: string; fetchedAt: string; hexIcao: string | null; owner: string | null; ownerCountry: string | null } | null
+  type: { icaoType: string | null; iataType: string | null; manufacturer: string | null; name: string; family: string | null; source: string } | null
   firstSeen: string | null
   lastSeen: string | null
   stats: { flights: number; distanceKm: number; airports: string[]; airlines: string[] }
@@ -47,10 +47,13 @@ export function AircraftProfilePage() {
           <div className="readout-row"><span className="readout-row__label">ICAO type</span><span className="readout-row__value">{data.type.icaoType ?? 'not recorded'}</span></div>
           <div className="readout-row"><span className="readout-row__label">IATA type</span><span className="readout-row__value">{data.type.iataType ?? 'not recorded'}</span></div>
         </>}
+        {data.aircraft?.owner && <div className="readout-row"><span className="readout-row__label">Registered owner</span><span className="readout-row__value">{data.aircraft.owner}{data.aircraft.ownerCountry ? ` · ${data.aircraft.ownerCountry}` : ''}</span></div>}
+        {data.aircraft?.hexIcao && <div className="readout-row"><span className="readout-row__label">Mode-S hex</span><span className="readout-row__value mono">{data.aircraft.hexIcao}</span></div>}
         {data.firstSeen && <div className="readout-row"><span className="readout-row__label">First seen</span><span className="readout-row__value">{formatDate(data.firstSeen, null)}</span></div>}
         {data.lastSeen && <div className="readout-row"><span className="readout-row__label">Last seen</span><span className="readout-row__value">{formatDate(data.lastSeen, null)}</span></div>}
         {data.aircraft && <div className="readout-row"><span className="readout-row__label">Source</span><span className="readout-row__value">{data.aircraft.source}</span></div>}
-        {data.type && <Link to={`/aircraft-type/${data.type.icaoType}`} className="quietlink">View aircraft type</Link>}
+        {data.aircraft?.source === 'adsbdb' && <p className="attribution">Aircraft data via adsbdb · PlaneBase</p>}
+        {data.type?.icaoType && <Link to={`/aircraft-type/${data.type.icaoType}`} className="quietlink">View aircraft type</Link>}
       </div>
 
       <div className="data-panel">

@@ -4,6 +4,7 @@ import type { Db } from '@gfloge/db'
 import { distanceKm, normalizeFlightNumber, utcDateKey } from '@gfloge/shared'
 import type { FlightSearchCandidate } from '@gfloge/shared'
 import { resolveCanonicalAirline, resolveCanonicalAirport, resolveCanonicalAircraftType } from '../reference/search.js'
+import { enrichAircraft } from '../reference/airframe.js'
 import { verifyFlightCandidate } from './candidate-token.js'
 
 export class CandidateResolveError extends Error {
@@ -108,6 +109,10 @@ async function saveScheduleCandidate(db: Db, candidate: Omit<FlightSearchCandida
       if (!concurrent) throw new CandidateResolveError(409, 'duplicate_conflict', 'This flight was added by another request. Search again to select the current record.')
       flightId = concurrent.id
     }
+  }
+  if (candidate.aircraftRegistration && !candidate.aircraftType) {
+    // Best effort: airframe metadata is enrichment, not a reason to fail a save.
+    await enrichAircraft(db, candidate.aircraftRegistration).catch(() => null)
   }
   return { flightId, kind: 'schedule' }
 }

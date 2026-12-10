@@ -171,6 +171,8 @@ export const aircraft = pgTable(
     registration: text('registration').notNull(),
     hexIcao: text('hex_icao'),
     aircraftTypeId: uuid('aircraft_type_id').references(() => aircraftTypes.id),
+    registeredOwner: text('registered_owner'),
+    registeredOwnerCountry: text('registered_owner_country'),
     source: text('source').notNull().default('seed'),
     fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -11,7 +11,8 @@ No third-party account is required to use Gfloge. Manual entry is a first-class 
 - **Trips** — group flights into trips with a multi-leg overview, map, and layover warnings.
 - **Add flight** — search schedules where a provider is configured, or enter a flight manually. Selecting a search result fills the route, local times, airline, and aircraft type into the manual form.
 - **Explore** — flight discovery where configured, plus airports, airlines, and aircraft type reference pages.
-- **Stats** — totals, distance-by-year, airline and aircraft rankings.
+- **Flight detail** — status, route, times and map, with aircraft type, manufacturer and registered owner enriched from adsbdb when a registration is known.
+- **Stats** — totals, distance-by-year, airline, aircraft-type and tail-number rankings.
 - **Travel risk** — country lookup with advisory and conflict information.
 - **Share links** — read-only public flight and trip pages.
 - **Light and dark themes** with a midnight map in both.
@@ -85,11 +86,11 @@ npm run build
 
 ## Data sources and provider priorities
 
-**OpenSky and adsbdb are the best and easiest APIs to implement first.** They give the most useful coverage for the least setup: adsbdb needs no account at all, and OpenSky only needs a free account and OAuth2 client credentials. Together they cover airframe/route enrichment and live or previous-day flight data without a paid contract.
+**adsbdb and OpenSky remain the best value for the least setup.** adsbdb needs no account at all and now fills in aircraft type, manufacturer and owner; OpenSky only needs a free account and OAuth2 client credentials for live and previous-day flight data. Both are optional, and manual flight entry works without either.
 
 | Provider | Status | Credentials | What it provides |
 |---|---|---|---|
-| **adsbdb** | **Next priority** (adapter not shipped yet) | None | Registration/hex → aircraft type, manufacturer, owner; callsign → route and airline |
+| **adsbdb** | Implemented | None | Registration/hex → aircraft type, manufacturer, registered owner; callsign → route enrichment is still planned |
 | **OpenSky Network** | Implemented | Free account, OAuth2 client id + secret | Live state vectors and previous-day flight batches |
 | **adsb.lol** | Implemented | None today | Keyless live positions, useful as a fallback |
 | **AirLabs** | Implemented | BYO free/paid API key | Near-departure schedules (about 10 hours ahead) |
@@ -117,14 +118,15 @@ OpenSky tokens expire after 30 minutes; the adapter refreshes them. Prefer `icao
 
 No account or key is required.
 
-1. Read the endpoint contract at <https://github.com/mrjackwills/adsbdb> (`aircraft/{registration|hex}`, `callsign/{callsign}`).
-2. When the adapter lands it maps responses to Gfloge's airframe/route enrichment types and caches them operationally.
-3. Enable it with the airframe/route capability lists if it is not picked up automatically:
+1. Add an aircraft registration to a flight (or edit an existing one). Gfloge looks it up automatically, caches the result, and fills in type, manufacturer and registered owner.
+2. Existing flights with a registration but no type are enriched the first time their detail page is opened.
+3. The airframe adapter is on by default. To be explicit, or to disable it in Settings:
 
    ```bash
    GF_PROVIDERS_AIRFRAME=adsbdb
-   GF_PROVIDERS_ROUTE=adsbdb
    ```
+
+   Callsign→route enrichment is not shipped yet. When it lands it will use the same adapter and the `GF_PROVIDERS_ROUTE` slot.
 
 **Licensing:** adsbdb's callsign→route data may not be copied or republished as a database. Cache responses for operational use only, show attribution (PlaneBase for aircraft, David Taylor/Jim Mason for routes), and never add a bulk route export.
 

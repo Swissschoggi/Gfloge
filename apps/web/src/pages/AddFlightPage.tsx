@@ -444,6 +444,7 @@ export function AddFlightPage() {
                 initialCode={code}
                 initialDeparture={departure}
                 initialArrival={arrival}
+                initialRegistration={registration}
                 candidate={selected}
                 onCreated={async (createdManualId) => {
                   setManualId(createdManualId)
@@ -507,6 +508,7 @@ function ManualFlightForm({
   initialCode,
   initialDeparture,
   initialArrival,
+  initialRegistration,
   candidate,
   onCreated,
   creating,
@@ -515,6 +517,7 @@ function ManualFlightForm({
   initialCode: string
   initialDeparture: AirportSearchResult | null
   initialArrival: AirportSearchResult | null
+  initialRegistration: string
   candidate: FlightSearchCandidate | null
   onCreated: (manualId: string) => void
   creating: boolean
@@ -529,6 +532,7 @@ function ManualFlightForm({
   const [depLocal, setDepLocal] = useState('')
   const [arrLocal, setArrLocal] = useState('')
   const [aircraftType, setAircraftType] = useState('')
+  const [registration, setRegistration] = useState(initialRegistration)
   const [error, setError] = useState<string | null>(null)
 
   // Carry over whatever was typed in the search form when it changes, without
@@ -536,6 +540,7 @@ function ManualFlightForm({
   const appliedCode = useRef<string | null>(null)
   const appliedDeparture = useRef<string | null>(null)
   const appliedArrival = useRef<string | null>(null)
+  const appliedRegistration = useRef<string | null>(null)
   useEffect(() => {
     if (!initialCode || appliedCode.current === initialCode) return
     appliedCode.current = initialCode
@@ -551,6 +556,11 @@ function ManualFlightForm({
     appliedArrival.current = initialArrival.id
     setArrAirport(initialArrival)
   }, [initialArrival])
+  useEffect(() => {
+    if (!initialRegistration || appliedRegistration.current === initialRegistration) return
+    appliedRegistration.current = initialRegistration
+    setRegistration(initialRegistration)
+  }, [initialRegistration])
 
   // A selected search result is a much richer source than the typed query, so
   // fill the record from it: flight code, airline, route, both local times and
@@ -568,6 +578,7 @@ function ManualFlightForm({
     setDepLocal(candidateLocalTime(candidate.departureTimeUtc, candidate.departure?.tz) ?? '')
     setArrLocal(candidateLocalTime(candidate.arrivalTimeUtc, candidate.arrival?.tz) ?? '')
     setAircraftType(candidate.aircraftType ?? '')
+    if (candidate.aircraftRegistration) setRegistration(candidate.aircraftRegistration)
   }, [candidate])
 
   const depDebounced = useDebouncedValue(depSearch)
@@ -608,6 +619,7 @@ function ManualFlightForm({
         departureLocal: depLocal,
         arrivalLocal: arrLocal,
         aircraftIcaoType: aircraftType ? aircraftType : undefined,
+        aircraftRegistration: registration ? registration.toUpperCase() : undefined,
       })) as { manualFlightId: string } | undefined
       if (res?.manualFlightId) onCreated(res.manualFlightId)
     } catch {
@@ -656,7 +668,11 @@ function ManualFlightForm({
         </div>
         <div className="field">
           <label htmlFor="mf-type">Aircraft type (optional)</label>
-          <input id="mf-type" className="input" style={{ maxWidth: 140, fontFamily: 'var(--font-mono)' }} value={aircraftType} onChange={(event) => setAircraftType(event.target.value)} placeholder="A320" />
+          <input id="mf-type" className="input" style={{ maxWidth: 140, fontFamily: 'var(--font-mono)' }} value={aircraftType} onChange={(event) => setAircraftType(event.target.value.toUpperCase())} placeholder="A320" />
+        </div>
+        <div className="field">
+          <label htmlFor="mf-registration">Registration (optional)</label>
+          <input id="mf-registration" className="input" style={{ maxWidth: 160, fontFamily: 'var(--font-mono)' }} value={registration} onChange={(event) => setRegistration(event.target.value.toUpperCase())} placeholder="D-ABCD" />
         </div>
       </div>
       {error && (

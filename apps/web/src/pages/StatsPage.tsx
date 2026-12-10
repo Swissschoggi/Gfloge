@@ -80,6 +80,44 @@ export function StatsPage() {
             </dl>
           </section>
 
+          <section className="stats-routes" aria-labelledby="aircraft-types-title">
+            <div className="stats-section-heading">
+              <h2 id="aircraft-types-title">Aircraft types</h2>
+              <span>{data.uniqueAircraftTypes}</span>
+            </div>
+            {data.topAircraftTypes.length ? (
+              <ol className="route-ranking">
+                {data.topAircraftTypes.slice(0, 6).map((row) => (
+                  <li key={row.key}>
+                    <span className="mono">{row.icaoType ?? row.label}</span>
+                    <span className="route-ranking__count">
+                      {row.label !== row.icaoType ? `${row.label} · ` : ''}{row.flights} ×
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="form-note">Type rankings appear once a flown flight has an aircraft type.</p>}
+          </section>
+
+          <section className="stats-routes" aria-labelledby="aircraft-flown-title">
+            <div className="stats-section-heading">
+              <h2 id="aircraft-flown-title">Aircraft flown</h2>
+              <span>{data.topAircraft.length ? `${data.topAircraft.length} registrations` : ''}</span>
+            </div>
+            {data.topAircraft.length ? (
+              <ol className="route-ranking">
+                {data.topAircraft.slice(0, 8).map((row) => (
+                  <li key={row.registration}>
+                    <Link className="mono" to={`/aircraft/${encodeURIComponent(row.registration)}`}>{row.registration}</Link>
+                    <span className="route-ranking__count">
+                      {[row.typeName ?? row.icaoType, `${row.flights} ×`].filter(Boolean).join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="form-note">Add an aircraft registration to a flight to build the tail list.</p>}
+          </section>
+
           <section className="stats-years" aria-labelledby="distance-years-title">
             <div className="stats-section-heading">
               <h2 id="distance-years-title">Distance by year</h2>

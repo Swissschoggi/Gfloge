@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CABIN_CLASSES, localToUtc, toLocalIso, type AirportSearchResult, type AlertsPayload, type Cabin, type FlightRead, type PositionData } from '@gfloge/shared'
@@ -35,6 +35,8 @@ export function FlightDetailPage() {
     mutationFn: (payload: Record<string, unknown>) => api.patch<{ flight: FlightRead }>(`/api/v1/manual-flights/${manualId}`, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['flight', flightId] })
+      void queryClient.invalidateQueries({ queryKey: ['logbook'] })
+      void queryClient.invalidateQueries({ queryKey: ['stats'] })
       editDialogRef.current?.close()
       setEditError(null)
     },
@@ -69,6 +71,24 @@ export function FlightDetailPage() {
       cabin: Cabin; note: string | null; rating: number | null; tripId: string | null
     } | null }>(`/api/v1/user-flights/by-flight/${encodeURIComponent(flightId)}`).then((r) => r.relation),
   })
+
+  // A registration with no type is a chance to fill in airframe details from the
+  // key-less adsbdb lookup. The endpoint caches, and this runs once per page.
+  const enrichedRegistration = useRef<string | null>(null)
+  useEffect(() => {
+    const data = flight.data
+    const registration = data?.aircraft?.registration
+    if (!data || !registration || data.aircraft?.icaoType) return
+    if (enrichedRegistration.current === registration) return
+    enrichedRegistration.current = registration
+    void api
+      .get(`/api/v1/aircraft/${encodeURIComponent(registration)}`)
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['flight', flightId] })
+        void queryClient.invalidateQueries({ queryKey: ['stats'] })
+      })
+      .catch(() => null)
+  }, [flight.data, flightId, queryClient])
 
   const follow = useMutation({
     mutationFn: (nextFollow: 'follow' | 'unfollow') => {
@@ -250,6 +270,24 @@ export function FlightDetailPage() {
                       {f.aircraft.icaoType ?? '?'} {f.aircraft.typeName ? `· ${f.aircraft.typeName}` : ''}
                     </span>
                   </div>
+                  {f.aircraft.manufacturer && (
+                    <div className="readout-row">
+                      <span className="readout-row__label">Manufacturer</span>
+                      <span className="readout-row__value">{f.aircraft.manufacturer}</span>
+                    </div>
+                  )}
+                  {f.aircraft.owner && (
+                    <div className="readout-row">
+                      <span className="readout-row__label">Registered owner</span>
+                      <span className="readout-row__value">{f.aircraft.owner}{f.aircraft.ownerCountry ? ` · ${f.aircraft.ownerCountry}` : ''}</span>
+                    </div>
+                  )}
+                  {!f.aircraft.icaoType && f.aircraft.registration && (
+                    <p className="form-note">Type and owner details are looked up from adsbdb when available.</p>
+                  )}
+                  {f.aircraft.source === 'adsbdb' && (
+                    <p className="attribution">Aircraft data via adsbdb · PlaneBase</p>
+                  )}
                 </div>
               )}
               {(f.seatType || f.bookingReference || f.flightReason || f.sourceName || f.cancelled || f.divertedTo) && (

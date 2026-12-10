@@ -239,6 +239,7 @@ export async function seedDemoInstance(db: Db): Promise<SeedResult> {
         actualDeparture: f.scheduledDeparture,
         actualArrival: f.scheduledArrival,
         aircraftRegistration: f.registration ?? null,
+        aircraftTypeId: f.registration ? (typeIdByIcao.get(registrationType.get(f.registration) ?? '') ?? null) : null,
         distanceKm: f.distanceKm,
         providerRefs: { [DEMO_PROVIDER_ID]: { dataset: 'demo-2026-11' } },
       })

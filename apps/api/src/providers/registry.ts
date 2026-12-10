@@ -16,13 +16,13 @@ export const KNOWN_PROVIDERS = [
   { id: 'ryanair', displayName: 'Ryanair timetable', capabilities: ['schedule'], attribution: 'Ryanair public timetable · ryanair.com', implemented: true },
   { id: 'adsb.lol', displayName: 'adsb.lol', capabilities: ['livePositions'], attribution: 'ODbL data via adsb.lol', implemented: true },
   { id: 'opensky', displayName: 'OpenSky Network', capabilities: ['livePositions', 'historical'], attribution: 'OpenSky Network data · opensky-network.org', implemented: true },
-  { id: 'adsbdb', displayName: 'adsbdb', capabilities: ['airframeInfo'], attribution: 'adsbdb aircraft data (PlaneBase)', implemented: false },
+  { id: 'adsbdb', displayName: 'adsbdb', capabilities: ['airframeInfo'], attribution: 'adsbdb aircraft data (PlaneBase)', implemented: true },
   { id: 'aerodatabox', displayName: 'AeroDataBox', capabilities: ['schedule', 'livePositions', 'historical'], attribution: 'AeroDataBox data', implemented: false },
   { id: 'serpapi', displayName: 'SerpApi (Google Flights)', capabilities: ['flight_discovery', 'flight_prices'], attribution: 'Google Flights data via SerpApi', implemented: true },
 ] as const
 
 /** Providers that need no credentials and can be used immediately. */
-export const KEYLESS_PROVIDERS = new Set<string>(['ryanair'])
+export const KEYLESS_PROVIDERS = new Set<string>(['ryanair', 'adsb.lol', 'adsbdb'])
 
 export type ResolvedProviderStatus = {
   id: string
@@ -102,7 +102,7 @@ export class ProviderRegistry {
   }>> {
     const ids = new Set(this.config.providers.schedule)
     for (const provider of KNOWN_PROVIDERS) {
-      if (KEYLESS_PROVIDERS.has(provider.id)) ids.add(provider.id)
+      if ((provider.capabilities as readonly string[]).includes('schedule') && KEYLESS_PROVIDERS.has(provider.id)) ids.add(provider.id)
     }
     return Promise.all([...ids].map(async (id) => {
       const provider = KNOWN_PROVIDERS.find((item) => item.id === id)

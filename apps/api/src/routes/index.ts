@@ -46,6 +46,7 @@ import { encryptConfigJson, maskSecret } from '../crypto.js'
 import { searchFlights } from '../flight-search/service.js'
 import { CandidateResolveError, resolveCandidate } from '../flight-search/resolve.js'
 import { resolveCanonicalAirline, resolveCanonicalAirport, resolveCanonicalAircraftType, searchAirlines, searchAirports } from '../reference/search.js'
+import { enrichAircraft } from '../reference/airframe.js'
 
 type Authed = NonNullable<FastifyRequest['user']>
 
@@ -279,9 +280,14 @@ export function registerDomainRoutes(app: FastifyInstance): void {
         scheduledArrival: arrUtc,
         depDateKey: utcDateKey(depUtc),
         aircraftTypeId,
+        aircraftRegistration: input.aircraftRegistration ?? null,
         distanceKm: Math.round(distanceKm(depAirport, arrAirport)),
       })
       .returning({ id: manualFlights.id })
+    if (input.aircraftRegistration) {
+      // Best effort: a slow or unreachable adsbdb must not block manual entry.
+      await enrichAircraft(db, input.aircraftRegistration).catch(() => null)
+    }
     const read = await manualFlightsById(db, requireUser(req).id, [created!.id])
     return { flight: read.get(created!.id)!, manualFlightId: created!.id }
   })
@@ -326,7 +332,12 @@ export function registerDomainRoutes(app: FastifyInstance): void {
       const resolved = await resolveCanonicalAircraftType(db, body['aircraftIcaoType'] as string)
       update.aircraftTypeId = resolved?.id ?? null
     }
-    if (typeof body['aircraftRegistration'] === 'string') update.aircraftRegistration = (body['aircraftRegistration'] as string).trim() || null
+    if (typeof body['aircraftRegistration'] === 'string') {
+      const registration = (body['aircraftRegistration'] as string).trim().toUpperCase()
+      update.aircraftRegistration = registration || null
+      // A new registration invalidates the old type unless the user sent one.
+      if (registration && typeof body['aircraftIcaoType'] !== 'string') update.aircraftTypeId = null
+    }
     if (typeof body['seat'] === 'string') update.seat = (body['seat'] as string).trim() || null
     if (typeof body['cabin'] === 'string') update.cabin = body['cabin']
     if (typeof body['note'] === 'string') update.note = (body['note'] as string).trim() || null
@@ -358,6 +369,12 @@ export function registerDomainRoutes(app: FastifyInstance): void {
     for (const key of Object.keys(body)) if (knownFields.has(key)) markManual(key)
     update.fieldSources = fieldSources
     await db.update(manualFlights).set(update).where(eq(manualFlights.id, id))
+    const registrationToEnrich = typeof body['aircraftRegistration'] === 'string'
+      ? String(body['aircraftRegistration']).trim().toUpperCase()
+      : ''
+    if (registrationToEnrich) {
+      await enrichAircraft(db, registrationToEnrich).catch(() => null)
+    }
     const read = await manualFlightsById(db, userId, [id])
     return { flight: read.get(id)! }
   })
@@ -917,15 +934,50 @@ function computeStats(flown: UserFlightItem[]): StatsPayload {
   let minutesTotal = 0
   const perYear = new Map<string, { year: string; flights: number; distanceKm: number }>()
   const routeCounts = new Map<string, number>()
+  const aircraftTypeCounts = new Map<string, StatsPayload['topAircraftTypes'][number]>()
+  const aircraftCounts = new Map<string, StatsPayload['topAircraft'][number]>()
   for (const it of flown) {
     airportsSeen.add(it.flight.departure.iata ?? it.flight.departure.id)
     airportsSeen.add(it.flight.arrival.iata ?? it.flight.arrival.id)
     countriesSeen.add(it.flight.departure.country)
     countriesSeen.add(it.flight.arrival.country)
     if (it.flight.airline) airlinesSeen.add(it.flight.airline.icao ?? it.flight.airline.id)
-    typesSeen.add(it.flight.aircraft?.icaoType ?? 'unknown')
+    const aircraft = it.flight.aircraft
+    const typeKey = aircraft?.icaoType ?? aircraft?.typeName
+    if (aircraft && typeKey) {
+      typesSeen.add(typeKey)
+      const key = typeKey
+      const manufacturer = aircraft.manufacturer ?? ''
+      const typeName = aircraft.typeName ?? ''
+      const label = typeName.toLowerCase().startsWith(manufacturer.toLowerCase()) && manufacturer
+        ? typeName
+        : [manufacturer, typeName].filter(Boolean).join(' ') || aircraft.icaoType || typeName
+      const row = aircraftTypeCounts.get(key) ?? {
+        key,
+        label,
+        manufacturer: aircraft.manufacturer,
+        icaoType: aircraft.icaoType,
+        flights: 0,
+      }
+      row.flights += 1
+      aircraftTypeCounts.set(key, row)
+    }
     const km = it.flight.distanceKm ?? 0
     kmTotal += km
+    if (aircraft?.registration) {
+      const row = aircraftCounts.get(aircraft.registration) ?? {
+        registration: aircraft.registration,
+        icaoType: aircraft.icaoType,
+        typeName: aircraft.typeName,
+        flights: 0,
+        distanceKm: 0,
+      }
+      row.flights += 1
+      row.distanceKm += km
+      if (!row.icaoType && aircraft.icaoType) row.icaoType = aircraft.icaoType
+      if (!row.typeName && aircraft.typeName) row.typeName = aircraft.typeName
+      aircraftCounts.set(aircraft.registration, row)
+    }
     const dep = new Date(it.flight.actualDeparture ?? it.flight.scheduledDeparture)
     const arr = new Date(it.flight.actualArrival ?? it.flight.scheduledArrival)
     minutesTotal += Math.max(0, Math.round((arr.getTime() - dep.getTime()) / 60_000))
@@ -947,5 +999,11 @@ function computeStats(flown: UserFlightItem[]): StatsPayload {
     countriesVisited: countriesSeen.size,
     routesFlown: [...routeCounts.entries()].map(([route, count]) => ({ route, flights: count })).sort((a, b) => b.flights - a.flights),
     perYear: [...perYear.values()].sort((a, b) => b.year.localeCompare(a.year)),
+    topAircraftTypes: [...aircraftTypeCounts.values()]
+      .sort((a, b) => b.flights - a.flights || a.label.localeCompare(b.label))
+      .slice(0, 10),
+    topAircraft: [...aircraftCounts.values()]
+      .sort((a, b) => b.flights - a.flights || b.distanceKm - a.distanceKm)
+      .slice(0, 10),
   }
 }

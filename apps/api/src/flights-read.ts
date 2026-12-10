@@ -1,7 +1,8 @@
 // Canonical flight queries: shared read shapes (FlightRead) assembled from
 // the instance-shared tables. All user-facing merges keep data provenance.
-import { aliasedTable, and, eq, inArray } from 'drizzle-orm'
+import { aliasedTable, and, eq, inArray, sql } from 'drizzle-orm'
 import {
+  aircraft,
   aircraftTypes,
   airlines,
   airports,
@@ -38,13 +39,20 @@ function airlineToInfo(row: typeof airlines.$inferSelect | null): AirlineInfo | 
   return { id: row.id, iata: row.iata, icao: row.icao, name: row.name, country: row.country }
 }
 
-function aircraftInfo(registration: string | null, typeRow: typeof aircraftTypes.$inferSelect | null): AircraftInfo | null {
+function aircraftInfo(
+  registration: string | null,
+  typeRow: typeof aircraftTypes.$inferSelect | null,
+  airframeRow: typeof aircraft.$inferSelect | null
+): AircraftInfo | null {
   if (!registration && !typeRow) return null
   return {
     registration,
     icaoType: typeRow?.icaoType ?? null,
     typeName: typeRow?.name ?? null,
     manufacturer: typeRow?.manufacturer ?? null,
+    owner: airframeRow?.registeredOwner ?? null,
+    ownerCountry: airframeRow?.registeredOwnerCountry ?? null,
+    source: airframeRow?.source ?? typeRow?.source ?? null,
   }
 }
 
@@ -71,12 +79,14 @@ export async function flightsById(db: Db, ids: string[]): Promise<Map<string, Fl
       arr,
       airline: airlines,
       type: aircraftTypes,
+      airframe: aircraft,
     })
     .from(flights)
     .innerJoin(dep, eq(dep.id, flights.departureAirportId))
     .innerJoin(arr, eq(arr.id, flights.arrivalAirportId))
     .leftJoin(airlines, eq(airlines.id, flights.airlineId))
     .leftJoin(aircraftTypes, eq(aircraftTypes.id, flights.aircraftTypeId))
+    .leftJoin(aircraft, sql`upper(${aircraft.registration}) = upper(${flights.aircraftRegistration})`)
     .where(inArray(flights.id, ids))
 
   const map = new Map<string, FlightRead>()
@@ -116,7 +126,7 @@ export async function flightsById(db: Db, ids: string[]): Promise<Map<string, Fl
       sourceName: null,
       sourceMetadata: null,
       fieldSources: null,
-      aircraft: aircraftInfo(f.aircraftRegistration, row.type),
+      aircraft: aircraftInfo(f.aircraftRegistration, row.type, row.airframe),
       distanceKm: f.distanceKm,
       providerId: providerIdFrom(f.providerRefs),
       isDemo: isDemoFlight(f.providerRefs),
@@ -132,12 +142,13 @@ export async function manualFlightsById(db: Db, userId: string, ids: string[]): 
   const arr = aliasedTable(airports, 'arr_airport')
   // Strict isolation: manual records are fetched for their owner only.
   const rows = await db
-    .select({ m: manualFlights, dep, arr, airline: airlines, type: aircraftTypes, relationNote: userFlights.note, relationSource: userFlights.source })
+    .select({ m: manualFlights, dep, arr, airline: airlines, type: aircraftTypes, airframe: aircraft, relationNote: userFlights.note, relationSource: userFlights.source })
     .from(manualFlights)
     .innerJoin(dep, eq(dep.id, manualFlights.departureAirportId))
     .innerJoin(arr, eq(arr.id, manualFlights.arrivalAirportId))
     .leftJoin(airlines, eq(airlines.id, manualFlights.airlineId))
     .leftJoin(aircraftTypes, eq(aircraftTypes.id, manualFlights.aircraftTypeId))
+    .leftJoin(aircraft, sql`upper(${aircraft.registration}) = upper(${manualFlights.aircraftRegistration})`)
     .leftJoin(userFlights, and(eq(userFlights.manualFlightId, manualFlights.id), eq(userFlights.userId, userId)))
     .where(and(inArray(manualFlights.id, ids), eq(manualFlights.userId, userId)))
 
@@ -178,7 +189,7 @@ export async function manualFlightsById(db: Db, userId: string, ids: string[]): 
       arrTerminal: m.arrTerminal ?? null,
       arrGate: m.arrGate ?? null,
       arrBaggage: null,
-      aircraft: aircraftInfo(m.aircraftRegistration, row.type),
+      aircraft: aircraftInfo(m.aircraftRegistration, row.type, row.airframe),
       distanceKm: m.distanceKm,
       providerId: row.relationSource === 'import' && row.relationNote?.startsWith('Historical observation from ') ? 'mrairspace' : null,
       isDemo: false,

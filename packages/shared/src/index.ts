@@ -60,6 +60,7 @@ export const manualFlightSchema = z.object({
   departureLocal: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
   arrivalLocal: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
   aircraftIcaoType: z.string().trim().toUpperCase().optional(),
+  aircraftRegistration: z.string().trim().toUpperCase().min(1).max(16).optional(),
 }).superRefine((input, context) => {
   if (!input.departureIata && !input.departureIcao) context.addIssue({ code: z.ZodIssueCode.custom, path: ['departureIata'], message: 'Choose a departure airport.' })
   if (!input.arrivalIata && !input.arrivalIcao) context.addIssue({ code: z.ZodIssueCode.custom, path: ['arrivalIata'], message: 'Choose an arrival airport.' })
@@ -218,7 +219,15 @@ export type FlightSearchResponse = {
   candidates: FlightSearchCandidate[]
 }
 
-export type AircraftInfo = { registration: string | null; icaoType: string | null; typeName: string | null; manufacturer: string | null }
+export type AircraftInfo = {
+  registration: string | null
+  icaoType: string | null
+  typeName: string | null
+  manufacturer: string | null
+  owner: string | null
+  ownerCountry: string | null
+  source: string | null
+}
 
 export type RoutePoint = { lat: number; lon: number; altFt: number | null; ts?: string }
 
@@ -325,6 +334,8 @@ export type StatsPayload = {
   countriesVisited: number
   routesFlown: Array<{ route: string; flights: number }>
   perYear: Array<{ year: string; flights: number; distanceKm: number }>
+  topAircraftTypes: Array<{ key: string; label: string; manufacturer: string | null; icaoType: string | null; flights: number }>
+  topAircraft: Array<{ registration: string; icaoType: string | null; typeName: string | null; flights: number; distanceKm: number }>
 }
 
 export type HealthPayload = {

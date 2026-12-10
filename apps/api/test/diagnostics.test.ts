@@ -20,7 +20,7 @@ function flight(overrides: Partial<FlightRead> = {}): FlightRead {
     scheduledLanding: null, actualLanding: null, scheduledGateArrival: null, actualGateArrival: null,
     cancelled: false, divertedTo: null, seat: null, seatType: null, bookingReference: null, flightReason: null,
     sourceType: null, sourceName: null, sourceMetadata: null, fieldSources: null,
-    aircraft: { registration: 'N123AA', icaoType: 'A320', typeName: 'Airbus A320', manufacturer: 'Airbus' },
+    aircraft: { registration: 'N123AA', icaoType: 'A320', typeName: 'Airbus A320', manufacturer: 'Airbus', owner: null, ownerCountry: null, source: null },
     distanceKm: 1200, providerId: 'demo', isDemo: true, isManual: false,
     ...overrides,
   }
@@ -59,7 +59,7 @@ test('diagnostics: same airport', () => {
 })
 
 test('diagnostics: invalid registration', () => {
-  const f = flight({ aircraft: { registration: '!!!', icaoType: 'A320', typeName: 'Airbus A320', manufacturer: 'Airbus' } })
+  const f = flight({ aircraft: { registration: '!!!', icaoType: 'A320', typeName: 'Airbus A320', manufacturer: 'Airbus', owner: null, ownerCountry: null, source: null } })
   assert.ok(diagnoseFlight(f).some((d) => d.code === 'invalid_registration'))
 })
 

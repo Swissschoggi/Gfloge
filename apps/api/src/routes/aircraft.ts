@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq, ilike, or } from 'drizzle-orm'
 import { aircraft, aircraftTypes, userFlights } from '@gfloge/db'
 import { flightsById, manualFlightsById } from '../flights-read.js'
+import { enrichAircraft } from '../reference/airframe.js'
 
 function requireUser(req: FastifyRequest): { id: string } {
   return req.user as { id: string }
@@ -24,8 +25,15 @@ export function registerAircraftRoutes(app: FastifyInstance): void {
 
   app.get('/api/v1/aircraft/:registration', async (req, reply) => {
     const user = requireUser(req)
-    const registration = decodeURIComponent(String((req.params as Record<string, string>).registration))
+    const registration = decodeURIComponent(String((req.params as Record<string, string>).registration)).trim().toUpperCase()
     if (!registration) return reply.code(400).send({ error: { code: 'validation', message: 'registration is required.' } })
+
+    // Fill missing type/owner details from the key-less adsbdb airframe lookup.
+    // Failures are non-fatal; the stored record (if any) is still returned.
+    const before = (await db.select().from(aircraft).where(eq(aircraft.registration, registration)).limit(1))[0]
+    if (!before?.aircraftTypeId || !before.registeredOwner) {
+      await enrichAircraft(db, registration).catch(() => null)
+    }
 
     const refRows = await db.select().from(aircraft).where(eq(aircraft.registration, registration)).limit(1)
     const ref = refRows[0] ?? null
@@ -65,8 +73,16 @@ export function registerAircraftRoutes(app: FastifyInstance): void {
 
     return {
       registration,
-      aircraft: ref ? { source: ref.source, fetchedAt: ref.fetchedAt } : null,
-      type: type ? { icaoType: type.icaoType, iataType: type.iataType, manufacturer: type.manufacturer, name: type.name, family: type.family } : null,
+      aircraft: ref
+        ? {
+            source: ref.source,
+            fetchedAt: ref.fetchedAt,
+            hexIcao: ref.hexIcao,
+            owner: ref.registeredOwner,
+            ownerCountry: ref.registeredOwnerCountry,
+          }
+        : null,
+      type: type ? { icaoType: type.icaoType, iataType: type.iataType, manufacturer: type.manufacturer, name: type.name, family: type.family, source: type.source } : null,
       firstSeen,
       lastSeen,
       stats: {

@@ -149,6 +149,10 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       const { testAdsbLolConnection } = await import('../providers/adsblol.js')
       return testAdsbLolConnection(credentials?.apiKey ?? credentials?.secret ?? null)
     }
+    if (providerId === 'adsbdb') {
+      const { testAdsbdbConnection } = await import('../providers/adsbdb.js')
+      return testAdsbdbConnection()
+    }
     if (providerId === 'opensky') {
       const credentials = await app.providers.credentials(providerId)
       const { testOpenSkyConnection } = await import('../providers/opensky.js')

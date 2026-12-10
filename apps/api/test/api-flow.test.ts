@@ -266,6 +266,18 @@ test('historical candidate resolve creates a complete manual record', { skip: !h
   assert.equal(detail.statusCode, 200, detail.body)
 })
 
+test('stats: aircraft rankings include type and registration', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const cookie = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const res = await app.inject({ method: 'GET', url: '/api/v1/stats', headers: { cookie } })
+  assert.equal(res.statusCode, 200)
+  const stats = res.json() as { uniqueAircraftTypes: number; topAircraftTypes: Array<{ icaoType: string | null; flights: number }>; topAircraft: Array<{ registration: string; flights: number }> }
+  assert.ok(stats.uniqueAircraftTypes > 0, 'demo logbook should carry aircraft types')
+  assert.ok(stats.topAircraftTypes.length > 0 && stats.topAircraftTypes[0]!.flights > 0)
+  assert.ok(stats.topAircraft.length > 0 && stats.topAircraft[0]!.registration.length > 0)
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',
