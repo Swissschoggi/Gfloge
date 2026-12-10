@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Link } from 'react-router'
-import { IconChevron, IconRisk, IconSettings, IconStats, IconTrips, IconUpload } from '../components/icons'
+import { IconChevron, IconDownload, IconRisk, IconSettings, IconStats, IconTrips, IconUpload } from '../components/icons'
+import { useInstallPrompt } from '../lib/pwa'
 
 // The mobile overflow menu: everything that doesn't fit the tab bar.
 const ITEMS = [
@@ -12,6 +13,7 @@ const ITEMS = [
 ] as const
 
 export function MorePage() {
+  const pwa = useInstallPrompt()
   useEffect(() => {
     document.title = 'More · Gfloge'
   }, [])
@@ -31,6 +33,24 @@ export function MorePage() {
           ))}
         </ul>
       </nav>
+
+      {!pwa.installed && (
+        <section className="data-panel">
+          <h2 className="data-panel__title">Install Gfloge</h2>
+          <p className="form-note" style={{ marginBottom: 'var(--space-s)' }}>
+            Keep Gfloge on your home screen. It opens full-screen and still starts when the signal drops.
+          </p>
+          {pwa.canInstall ? (
+            <button type="button" className="btn" onClick={() => void pwa.install()}>
+              <IconDownload size={18} /> Install app
+            </button>
+          ) : pwa.ios ? (
+            <p className="form-note">On iPhone or iPad: tap Share, then “Add to Home Screen”.</p>
+          ) : (
+            <p className="form-note">Use your browser menu → “Install app” when it is available.</p>
+          )}
+        </section>
+      )}
     </article>
   )
 }

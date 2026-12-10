@@ -16,6 +16,7 @@ No third-party account is required to use Gfloge. Manual entry is a first-class 
 - **Travel risk** — country lookup with advisory and conflict information.
 - **Share links** — read-only public flight and trip pages.
 - **Light and dark themes** with a midnight map in both.
+- **Installable PWA** — add Gfloge to your home screen, with a full-screen shell, app shortcuts and an offline cached app shell.
 
 Status: early self-hosted build. The core app is usable and manual-first; provider coverage is deliberately optional.
 

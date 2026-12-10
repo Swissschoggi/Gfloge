@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Router } from './routes'
+import { initPwa } from './lib/pwa'
 
 // One design system (DESIGN.md): tokens first, then base, shell, map, screens.
 // Typography is the platform's system-ui, so there are no webfonts to load.
@@ -19,11 +20,7 @@ const queryClient = new QueryClient({
   },
 })
 
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => { })
-  })
-}
+initPwa()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

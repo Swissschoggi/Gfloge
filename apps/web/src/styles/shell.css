@@ -1,7 +1,7 @@
 /* Application shell: floating navigation pill (desktop), floating tab bar (mobile),
    announcement bar, page container and page-head patterns. */
 
-.shell { min-height: 100dvh; display: flex; flex-direction: column; }
+.shell { min-height: 100dvh; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
 
 /* ===== Announcement bar (Deep Indigo) ===== */
 .announce {
@@ -11,11 +11,14 @@
   font-size: var(--step--1); font-weight: 500; text-align: center;
 }
 .announce::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--st-board); flex: none; animation: pulse 1.8s var(--ease) infinite; }
+.announce--action { justify-content: space-between; padding-inline: var(--space-l); }
+.announce__action { min-height: 32px; padding: 0 var(--space-xs); color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; border-radius: var(--radius-pill); }
+.announce__action:hover { background: color-mix(in srgb, #fff 14%, transparent); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 
 /* ===== Floating nav pill ===== */
 .navwrap {
-  position: sticky; top: 0; z-index: var(--z-topbar-sticky);
+  position: sticky; top: env(safe-area-inset-top); z-index: var(--z-topbar-sticky);
   display: flex; justify-content: center; padding: 12px var(--space-m) 0; pointer-events: none;
 }
 .navpill {
@@ -77,6 +80,7 @@
 
 /* ===== Main ===== */
 .main { flex: 1; width: 100%; padding: var(--space-l) clamp(1rem, 4vw, 2rem) var(--space-4xl); }
+.main { padding-left: max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-left)); padding-right: max(clamp(1rem, 4vw, 2rem), env(safe-area-inset-right)); }
 .main__inner { width: 100%; max-width: var(--page-max); margin-inline: auto; min-width: 0; }
 .page { display: grid; gap: var(--space-l); grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .page__meta { color: var(--ink-2); font-size: var(--step--1); }
@@ -146,7 +150,8 @@
 
 /* ===== Auth ===== */
 .authlayout {
-  min-height: 100dvh; display: grid; place-items: center; padding: var(--space-l);
+  min-height: 100dvh; display: grid; place-items: center;
+  padding: max(var(--space-l), env(safe-area-inset-top)) max(var(--space-l), env(safe-area-inset-right)) max(var(--space-l), env(safe-area-inset-bottom)) max(var(--space-l), env(safe-area-inset-left));
   background:
     radial-gradient(60rem 32rem at 50% -8%, color-mix(in srgb, #5b3df5 26%, transparent), transparent 70%),
     var(--bg);

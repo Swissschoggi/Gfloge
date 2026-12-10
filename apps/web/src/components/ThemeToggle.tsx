@@ -5,6 +5,11 @@ type Theme = 'day' | 'night'
 
 const STORAGE_KEY = 'gfloge-theme'
 
+function syncStatusBar(theme: Theme): void {
+  const meta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+  if (meta) meta.setAttribute('content', theme === 'night' ? 'black-translucent' : 'default')
+}
+
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(
     () => (document.documentElement.dataset.theme as Theme | undefined) ?? 'day'
@@ -17,6 +22,7 @@ export function useTheme() {
       const next: Theme = media.matches ? 'night' : 'day'
       setTheme(next)
       document.documentElement.dataset.theme = next
+      syncStatusBar(next)
     }
     media.addEventListener('change', apply)
     return () => media.removeEventListener('change', apply)
@@ -26,6 +32,7 @@ export function useTheme() {
     setTheme((current) => {
       const next: Theme = current === 'day' ? 'night' : 'day'
       document.documentElement.dataset.theme = next
+      syncStatusBar(next)
       try {
         localStorage.setItem(STORAGE_KEY, next)
       } catch {

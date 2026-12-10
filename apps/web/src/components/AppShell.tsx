@@ -5,6 +5,7 @@ import { Brand } from './Brand'
 import { ThemeToggle } from './ThemeToggle'
 import {
   IconBoard,
+  IconDownload,
   IconExplore,
   IconLogbook,
   IconMore,
@@ -14,6 +15,7 @@ import {
   IconUpload,
 } from './icons'
 import { api } from '../api/client'
+import { useInstallPrompt, useServiceWorkerUpdate } from '../lib/pwa'
 import type { MePayload, UserPreferences } from '@gfloge/shared'
 
 // Desktop: one floating pill holds every destination. Mobile: the same
@@ -43,6 +45,8 @@ export function AppShell() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const installPrompt = useInstallPrompt()
+  const update = useServiceWorkerUpdate()
 
   useEffect(() => {
     const on = () => setOnline(true)
@@ -103,9 +107,15 @@ export function AppShell() {
 
   return (
     <div className="shell">
+      {update.available && (
+        <div role="status" className="announce announce--action">
+          <span>A new version of Gfloge is available.</span>
+          <button type="button" className="announce__action" onClick={update.apply}>Reload</button>
+        </div>
+      )}
       {!online && (
         <div role="status" className="announce">
-          You’re offline. Showing saved data; changes sync when you reconnect.
+          You’re offline. The app still opens; live data and changes need a connection.
         </div>
       )}
       <a className="skip-link" href="#main">
@@ -150,6 +160,16 @@ export function AppShell() {
                       {email ? <span>{email}</span> : null}
                     </div>
                     <div className="acct__sep" />
+                    {installPrompt.canInstall && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="acct__item"
+                        onClick={() => { setMenuOpen(false); void installPrompt.install() }}
+                      >
+                        <IconDownload size={20} /> Install app
+                      </button>
+                    )}
                     <Link to="/import" role="menuitem" className="acct__item">
                       <IconUpload size={20} /> Import flights
                     </Link>

@@ -28,8 +28,26 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       </div>
     )
   }
+  if (me.isError) {
+    const offline = typeof navigator !== 'undefined' && !navigator.onLine
+    return (
+      <div className="authlayout">
+        <div className="authcard">
+          <p className="eyebrow">Gfloge</p>
+          <h1>{offline ? 'You’re offline' : 'Session unavailable'}</h1>
+          <p className="form-note">
+            {offline
+              ? 'Reconnect to load your flights. Gfloge still opens offline, but live data and changes need a connection.'
+              : 'Could not reach the server. Check your connection and try again.'}
+          </p>
+          <button type="button" className="btn" onClick={() => void me.refetch()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    )
+  }
   if (!me.data?.me) {
-    void me.refetch
     const next = encodeURIComponent(location.pathname + location.search)
     return <Navigate to={`/signin?next=${next}`} replace />
   }
