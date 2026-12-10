@@ -149,6 +149,15 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       const { testAdsbLolConnection } = await import('../providers/adsblol.js')
       return testAdsbLolConnection(credentials?.apiKey ?? credentials?.secret ?? null)
     }
+    if (providerId === 'opensky') {
+      const credentials = await app.providers.credentials(providerId)
+      const { testOpenSkyConnection } = await import('../providers/opensky.js')
+      return testOpenSkyConnection(
+        credentials?.clientId && credentials?.clientSecret
+          ? { clientId: credentials.clientId, clientSecret: credentials.clientSecret }
+          : null
+      )
+    }
     if (providerId !== 'airlabs') {
       return { ok: false, status: 'adapter_unavailable', message: `${status.displayName} adapter is not implemented. Credentials are stored but no connection was attempted.` }
     }

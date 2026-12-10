@@ -21,6 +21,7 @@ import type { ProviderRegistry } from '../providers/registry.js'
 import { parseAirLabsInstant, searchAirLabsSchedules } from '../providers/airlabs-schedule.js'
 import { searchTravelRiskFlights } from '../providers/travelrisk.js'
 import { searchRyanairSchedules } from '../providers/ryanair.js'
+import { searchOpenSkyFlights } from '../providers/opensky.js'
 import { airlinesByCodes, airportsByCodes, searchAirlines, searchAirports } from '../reference/search.js'
 import { signFlightCandidate } from './candidate-token.js'
 
@@ -32,7 +33,7 @@ const DEMO_SOURCE = {
   attribution: 'Gfloge demo dataset (sample data; not real operational schedules)',
   license: 'Gfloge demo data',
 }
-const HISTORICAL_ATTRIBUTION = 'MrAirspace / adsblol initiative · ODbL'
+const HISTORICAL_ATTRIBUTION = 'Installed historical datasets · attribution appears on each result'
 
 export function compactFlightCode(value: string): string {
   return value.toUpperCase().replace(/[\s-]+/g, '')
@@ -593,14 +594,14 @@ export async function searchFlights(
             arrivalTimeUtc,
             aircraftRegistration: historic.registration,
             aircraftType: historic.aircraftType,
-            status: arrivalTimeUtc ? 'arrived' as const : null,
+            status: historic.status ?? (arrivalTimeUtc ? 'arrived' as const : null),
             depTerminal: null,
             depGate: null,
             arrTerminal: null,
             arrGate: null,
             arrBaggage: null,
-            source: sourceReference(historic.source, historic.source, `${historic.source} · ${historic.datasetKeys.join(', ')} · ODbL`, 'ODbL'),
-            additionalSources: historic.datasetKeys.slice(1).map((key) => sourceReference(`${historic.source}:${key}`, historic.source, key, 'ODbL')),
+            source: sourceReference(historic.source, historic.source, `${historic.attribution} · ${historic.datasetKeys.join(', ')}`, historic.license),
+            additionalSources: historic.datasetKeys.slice(1).map((key) => sourceReference(`${historic.source}:${key}`, historic.source, key, historic.license)),
           }
           const missing = missingFields(base)
           candidates.push({ ...base, evidence: missingCoreFields(missing) ? 'incomplete' : 'historical_observation', missingFields: missing })
@@ -617,6 +618,92 @@ export async function searchFlights(
       }
     } catch {
       sources.push({ id: 'historical', name: 'Installed historical data', kind: 'historical', status: 'error', message: 'Historical search failed while reading the installed dataset. Your criteria were not changed.', attribution: HISTORICAL_ATTRIBUTION })
+    }
+
+    // OpenSky Network historical batches (OAuth2 client credentials from a free
+    // OpenSky account). The API only accepts airport + time windows, so this
+    // source needs a departure or arrival airport.
+    try {
+      const credential = await providers.credentials('opensky')
+      const clientId = credential?.clientId ?? ''
+      const clientSecret = credential?.clientSecret ?? ''
+      if (clientId && clientSecret) {
+        const departure = singleResolvedAirport(input.departure, departureOptions)
+        const arrival = singleResolvedAirport(input.arrival, arrivalOptions)
+        if (departure?.icao || arrival?.icao) {
+          const result = await searchOpenSkyFlights({
+            departureIcao: departure?.icao,
+            arrivalIcao: arrival?.icao,
+            date: input.date,
+            tz: departure?.tz ?? arrival?.tz ?? 'UTC',
+          }, { clientId, clientSecret })
+          if (result.state === 'searched') {
+            const airportCodes = result.flights.flatMap((flight) => [flight.departureAirport, flight.arrivalAirport].filter((code): code is string => !!code))
+            const prefixes = [...new Set(result.flights.map((flight) => compactFlightCode(flight.callsign).slice(0, 3)).filter(Boolean))]
+            const [airportIndex, airlineIndex] = await Promise.all([airportsByCodes(db, airportCodes), airlinesByCodes(db, prefixes)])
+            let count = 0
+            for (const flight of result.flights) {
+              const code = compactFlightCode(flight.callsign)
+              if (input.code && !codeVariants.includes(code)) continue
+              const dep = (flight.departureAirport ? airportIndex.get(flight.departureAirport.toUpperCase()) : undefined) ?? null
+              const arr = (flight.arrivalAirport ? airportIndex.get(flight.arrivalAirport.toUpperCase()) : undefined) ?? null
+              if (departureOptions.length && !departureOptions.some((option) => option.iata === dep?.iata || option.icao === dep?.icao)) continue
+              if (arrivalOptions.length && !arrivalOptions.some((option) => option.iata === arr?.iata || option.icao === arr?.icao)) continue
+              const airline = airlineIndex.get(code.slice(0, 3)) ?? airlineIndex.get(code.slice(0, 2)) ?? null
+              const base = {
+                id: `opensky:${candidateDigest([flight.icao24, code, dep?.icao ?? '', arr?.icao ?? '', flight.firstSeen].join('|'))}`,
+                token: null,
+                flightId: null,
+                kind: 'historical' as const,
+                evidence: 'historical_observation' as const,
+                flightCode: flight.callsign,
+                airlineCode: airline?.icao ?? airline?.iata ?? code.slice(0, 3) ?? null,
+                departureCode: dep?.iata ?? dep?.icao ?? flight.departureAirport,
+                arrivalCode: arr?.iata ?? arr?.icao ?? flight.arrivalAirport,
+                airline,
+                departure: dep,
+                arrival: arr,
+                departureTimeUtc: flight.firstSeen,
+                arrivalTimeUtc: flight.lastSeen,
+                aircraftRegistration: null,
+                aircraftType: null,
+                status: 'arrived' as const,
+                depTerminal: null,
+                depGate: null,
+                arrTerminal: null,
+                arrGate: null,
+                arrBaggage: null,
+                source: sourceReference('opensky', 'OpenSky Network', 'OpenSky Network · historical flight batch', null),
+                additionalSources: [],
+              }
+              const missing = missingFields(base)
+              candidates.push({ ...base, evidence: missingCoreFields(missing) ? 'incomplete' : 'historical_observation', missingFields: missing })
+              count++
+            }
+            sources.push({
+              id: 'opensky',
+              name: 'OpenSky Network',
+              kind: 'historical',
+              status: count ? 'searched' : 'no_results',
+              message: count
+                ? `${count} OpenSky observation${count === 1 ? '' : 's'} matched. These are ADS-B observations, not schedules.`
+                : 'OpenSky was queried but recorded no matching flights for this airport and day.',
+              attribution: 'OpenSky Network · free account, attribution required',
+            })
+          } else {
+            sources.push({
+              id: 'opensky',
+              name: 'OpenSky Network',
+              kind: 'historical',
+              status: result.state === 'no_results' ? 'no_results' : result.state === 'rate_limited' ? 'rate_limited' : result.state === 'unavailable' ? 'unavailable' : 'error',
+              message: result.message,
+              attribution: 'OpenSky Network · free account, attribution required',
+            })
+          }
+        }
+      }
+    } catch {
+      sources.push({ id: 'opensky', name: 'OpenSky Network', kind: 'historical', status: 'error', message: 'OpenSky historical search failed. Check the client credentials in the environment.', attribution: 'OpenSky Network · free account, attribution required' })
     }
   } else {
     sources.push({ id: 'historical', name: 'Installed historical data', kind: 'historical', status: 'not_applicable', message: 'Historical observations are only searched for dates up to today.', attribution: HISTORICAL_ATTRIBUTION })

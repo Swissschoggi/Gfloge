@@ -575,7 +575,7 @@ function HistoricalData() {
     <div className="settings-stack">
       <div className="data-panel">
         <h2 className="data-panel__title">Historical datasets</h2>
-        <p className="form-note">Optional, large datasets stored outside the database. The normal application works without them. Install only the quarters you need.</p>
+        <p className="form-note">Optional, large datasets stored outside the database. The normal application works without them. Install only the quarters or months you need. US DOT months are public-domain US domestic on-time records; MrAirspace quarters are global ADS-B observations.</p>
       </div>
       {q.data.datasets.map((dataset) => {
         const progress = dataset.sizeBytes ? Math.min(100, Math.round((dataset.progressBytes / dataset.sizeBytes) * 100)) : null

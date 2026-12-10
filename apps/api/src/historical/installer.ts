@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { mkdir, stat } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, stat, unlink } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { historicalDatasets } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
+
+const requireModule = createRequire(import.meta.url)
 
 export type DatasetRow = typeof historicalDatasets.$inferSelect
 
@@ -44,7 +47,7 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
 
   let downloaded = startOffset
   try {
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { 'user-agent': 'Gfloge/0.1 (+https://github.com/Swissschoggi/Gfloge)' }
     if (startOffset > 0) headers.Range = `bytes=${startOffset}-`
     const response = await fetch(row.downloadUrl, { headers })
     if (!response.ok && response.status !== 206) throw new Error(`Download failed with HTTP ${response.status}`)
@@ -70,7 +73,11 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
       }
     }
     await new Promise<void>((resolve, reject) => stream.end((err?: Error | null) => (err ? reject(err) : resolve())))
-    await verifyAndInstall(db, id, tempPath, finalPath, row.sha256, row.sizeBytes ?? undefined)
+    if (row.source === 'bts') {
+      await installBtsArchive(db, id, tempPath, finalPath, row)
+    } else {
+      await verifyAndInstall(db, id, tempPath, finalPath, row.sha256, row.sizeBytes ?? undefined)
+    }
   } catch (error) {
     const current = await db.select({ status: historicalDatasets.status }).from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1)
     // If the dataset was removed while downloading, do not clobber its state.
@@ -85,22 +92,127 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
 
 async function verifyAndInstall(db: Db, id: string, tempPath: string, finalPath: string, expectedSha: string | null, expectedSize: number | undefined): Promise<void> {
   await db.update(historicalDatasets).set({ status: 'verifying', updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  const size = await verifyDownloaded(tempPath, expectedSha, expectedSize)
+  const fs = await import('node:fs/promises')
+  await fs.rename(tempPath, finalPath)
+  await db.update(historicalDatasets).set({ status: 'installed', localPath: finalPath, installedAt: new Date(), progressBytes: size, error: null, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+}
+
+async function verifyDownloaded(tempPath: string, expectedSha: string | null, expectedSize: number | undefined): Promise<number> {
   const fs = await import('node:fs/promises')
   const info = await fs.stat(tempPath)
   if (expectedSize && info.size !== expectedSize) {
     await fs.unlink(tempPath).catch(() => undefined)
     throw new Error(`Size mismatch: expected ${expectedSize}, got ${info.size}`)
   }
-  const hash = createHash('sha256')
-  const stream = (await import('node:fs')).createReadStream(tempPath)
-  for await (const chunk of stream) hash.update(chunk)
-  const digest = hash.digest('hex')
-  if (expectedSha && digest !== expectedSha) {
-    await fs.unlink(tempPath).catch(() => undefined)
-    throw new Error(`Checksum mismatch: expected ${expectedSha}, got ${digest}`)
+  if (expectedSha) {
+    const hash = createHash('sha256')
+    const stream = createReadStream(tempPath)
+    for await (const chunk of stream) hash.update(chunk)
+    const digest = hash.digest('hex')
+    if (digest !== expectedSha) {
+      await fs.unlink(tempPath).catch(() => undefined)
+      throw new Error(`Checksum mismatch: expected ${expectedSha}, got ${digest}`)
+    }
   }
-  await fs.rename(tempPath, finalPath)
-  await db.update(historicalDatasets).set({ status: 'installed', localPath: finalPath, installedAt: new Date(), progressBytes: expectedSize ?? info.size, error: null, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  return info.size
+}
+
+/**
+ * BTS publishes a ZIP containing one CSV. Download it, extract the CSV, and
+ * convert it to Parquet with the same DuckDB binding the query path uses.
+ */
+async function installBtsArchive(db: Db, id: string, zipPath: string, finalPath: string, row: DatasetRow): Promise<void> {
+  const csvPath = `${finalPath}.csv.part`
+  const parquetPath = `${finalPath}.parquet.part`
+  await db.update(historicalDatasets).set({ status: 'verifying', updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  try {
+    await verifyDownloaded(zipPath, row.sha256, row.sizeBytes ?? undefined)
+    await extractFirstCsv(zipPath, csvPath)
+    await convertCsvToParquet(csvPath, parquetPath)
+    const info = await stat(parquetPath)
+    await unlink(zipPath).catch(() => undefined)
+    await unlink(csvPath).catch(() => undefined)
+    await (await import('node:fs/promises')).rename(parquetPath, finalPath)
+    await db.update(historicalDatasets).set({
+      status: 'installed',
+      localPath: finalPath,
+      installedAt: new Date(),
+      progressBytes: info.size,
+      error: null,
+      updatedAt: new Date(),
+    }).where(eq(historicalDatasets.id, id))
+  } catch (error) {
+    await unlink(csvPath).catch(() => undefined)
+    await unlink(parquetPath).catch(() => undefined)
+    throw error
+  }
+}
+
+export function extractFirstCsv(zipPath: string, csvPath: string): Promise<void> {
+  const yauzl = requireModule('yauzl') as typeof import('yauzl')
+  return new Promise((resolve, reject) => {
+    yauzl.open(zipPath, { lazyEntries: true }, (openError, zipfile) => {
+      if (openError || !zipfile) {
+        reject(openError ?? new Error('Could not open the dataset archive.'))
+        return
+      }
+      let settled = false
+      const fail = (cause: Error) => {
+        if (settled) return
+        settled = true
+        try { zipfile.close() } catch { /* already closed */ }
+        reject(cause)
+      }
+      zipfile.on('error', fail)
+      zipfile.on('end', () => fail(new Error('The archive did not contain a CSV file.')))
+      zipfile.on('entry', (entry) => {
+        if (settled) return
+        if (!/\.csv$/i.test(entry.fileName)) {
+          zipfile.readEntry()
+          return
+        }
+        zipfile.openReadStream(entry, (streamError, stream) => {
+          if (streamError || !stream) {
+            fail(streamError ?? new Error('Could not read the CSV inside the archive.'))
+            return
+          }
+          const output = createWriteStream(csvPath)
+          stream.on('error', fail)
+          output.on('error', fail)
+          output.on('finish', () => {
+            if (settled) return
+            settled = true
+            zipfile.close()
+            resolve()
+          })
+          stream.pipe(output)
+        })
+      })
+      zipfile.readEntry()
+    })
+  })
+}
+
+export function convertCsvToParquet(csvPath: string, parquetPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    type DuckConnection = { run: (sql: string, callback: (error: Error | null) => void) => void }
+    type DuckDatabase = { connect: () => DuckConnection; close: (callback?: (error: Error | null) => void) => void }
+    let duckdb: { Database: new (path: string) => DuckDatabase }
+    try {
+      duckdb = requireModule('duckdb') as { Database: new (path: string) => DuckDatabase }
+    } catch {
+      reject(new Error('Installing US DOT months needs the optional DuckDB binding (npm install duckdb).'))
+      return
+    }
+    const quote = (value: string) => value.replace(/'/g, "''")
+    const database = new duckdb.Database(':memory:')
+    const connection = database.connect()
+    const sqlText = `COPY (SELECT * FROM read_csv_auto('${quote(csvPath)}', header = true, union_by_name = true, sample_size = 20000)) TO '${quote(parquetPath)}' (FORMAT PARQUET)`
+    connection.run(sqlText, (error) => {
+      database.close(() => (error ? reject(error) : resolve()))
+    })
+  })
 }
 
 export async function removeDataset(db: Db, id: string): Promise<void> {

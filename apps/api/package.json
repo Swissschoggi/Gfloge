@@ -20,9 +20,11 @@
     "hash-wasm": "^4.11.0",
     "tsx": "^4.19.2",
     "web-push": "^3.6.7",
+    "yauzl": "^3.4.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@types/yauzl": "^2.10.3",
     "eslint": "^10.14.0",
     "typescript-eslint": "^8.72.1"
   },

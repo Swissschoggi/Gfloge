@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, or } from 'drizzle-orm'
 import { mkdir, unlink, writeFile } from "node:fs/promises"
 import path from 'node:path'
 import { airports, airlines, historicalDatasets, manualFlights, userFlights } from '@gfloge/db'
@@ -88,7 +88,8 @@ export function registerHistoricalRoutes(app: FastifyInstance): void {
     }
     let airlineId: string | null = null
     if (typeof candidate.airlineIcao === 'string') {
-      const rows = await db.select({ id: airlines.id }).from(airlines).where(eq(airlines.icao, candidate.airlineIcao)).limit(1)
+      const code = candidate.airlineIcao.toUpperCase()
+      const rows = await db.select({ id: airlines.id }).from(airlines).where(or(eq(airlines.icao, code), eq(airlines.iata, code))).limit(1)
       airlineId = rows[0]?.id ?? null
     }
     const depRaw = typeof candidate.departureTimeUtc === 'string' ? candidate.departureTimeUtc : ''

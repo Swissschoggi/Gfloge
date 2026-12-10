@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { eq, inArray, or, sql } from 'drizzle-orm'
 import { historicalDatasets, airlines, airports, refAirlines, refAirports } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
-import { toLocalIso } from '@gfloge/shared'
+import { toLocalIso, localToUtc } from '@gfloge/shared'
 
 export type HistoricalCandidate = {
   datasetKey: string
@@ -29,6 +29,9 @@ export type HistoricalCandidate = {
   arrivalTimeUtc: string | null
   routeValidation: string | null
   datasetKeys: string[]
+  license: string
+  attribution: string
+  status: 'arrived' | 'cancelled' | 'diverted' | null
 }
 
 export type HistoricalSearchCriteria = {
@@ -76,6 +79,20 @@ export async function searchHistorical(
   return { duckdbAvailable: result.duckdbAvailable, candidates: result.candidates, note: result.note }
 }
 
+type RawCandidate = {
+  datasetKey: string
+  source: string
+  format: 'mrairspace' | 'bts'
+  row: Record<string, unknown>
+  depIcao: string | null
+  arrIcao: string | null
+  depIata: string | null
+  arrIata: string | null
+}
+
+type AirportRef = { icao: string | null; iata: string | null; name: string; tz: string | null }
+type AirlineRef = { icao: string | null; iata: string | null; name: string }
+
 export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearchCriteria): Promise<HistoricalSearchResult> {
   if (!duckdbAvailable()) {
     return { duckdbAvailable: false, covered: false, candidates: [], note: 'DuckDB binding is not installed on this host, so installed Parquet datasets cannot be queried.' }
@@ -91,54 +108,134 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
   end.setUTCDate(end.getUTCDate() + 2)
   const windowStart = start.toISOString().slice(0, 10)
   const windowEnd = end.toISOString().slice(0, 10)
-  const rawCandidates: Array<{ datasetKey: string; source: string; row: Record<string, unknown>; depIcao: string | null; arrIcao: string | null }> = []
+  const rawCandidates: RawCandidate[] = []
   for (const dataset of datasets) {
     if (!existsSync(dataset.localPath)) continue
+    if (dataset.source === 'bts') {
+      const rows = await queryBtsCriteria(duckdb, dataset.localPath, criteria)
+      for (const row of rows) {
+        rawCandidates.push({
+          datasetKey: dataset.datasetKey,
+          source: dataset.source,
+          format: 'bts',
+          row,
+          depIcao: null,
+          arrIcao: null,
+          depIata: cleanValue(row.Origin)?.toUpperCase() ?? null,
+          arrIata: cleanValue(row.Dest)?.toUpperCase() ?? null,
+        })
+      }
+      continue
+    }
     const rows = await queryParquetCriteria(duckdb, dataset.localPath, criteria, windowStart, windowEnd)
     for (const row of rows) {
       const routeParts = String(row.Route_Validation_Based_on_Callsign ?? '').split(/[-/]/)
       const depIcao = extractAirport(String(row.Track_Origin_ApplicableAirports ?? '')) ?? extractAirport(routeParts[0] ?? '')
       const arrIcao = extractAirport(String(row.Track_Destination_ApplicableAirports ?? '')) ?? extractAirport(routeParts[1] ?? '')
-      rawCandidates.push({ datasetKey: dataset.datasetKey, source: dataset.source, row, depIcao, arrIcao })
+      rawCandidates.push({ datasetKey: dataset.datasetKey, source: dataset.source, format: 'mrairspace', row, depIcao, arrIcao, depIata: null, arrIata: null })
     }
   }
 
-  const airportCodes = [...new Set(rawCandidates.flatMap((item) => [item.depIcao, item.arrIcao]).filter((value): value is string => !!value))]
-  const airlineCodes = [...new Set(rawCandidates.map(({ row }) => cleanValue(row.Airline)?.toUpperCase()).filter((value): value is string => !!value))]
+  const airportCodes = [...new Set(rawCandidates.flatMap((item) => [item.depIcao, item.arrIcao, item.depIata, item.arrIata]).filter((value): value is string => !!value))]
+  const airlineCodes = [...new Set(rawCandidates.map(({ row }) => (cleanValue(row.Airline) ?? cleanValue(row.Reporting_Airline))?.toUpperCase()).filter((value): value is string => !!value))]
   const [referenceAirports, legacyAirports, referenceAirlines, legacyAirlines] = await Promise.all([
-    airportCodes.length ? db.select().from(refAirports).where(inArray(refAirports.icao, airportCodes)) : Promise.resolve([]),
-    airportCodes.length ? db.select().from(airports).where(inArray(airports.icao, airportCodes)) : Promise.resolve([]),
-    airlineCodes.length ? db.select().from(refAirlines).where(inArray(refAirlines.icao, airlineCodes)) : Promise.resolve([]),
-    airlineCodes.length ? db.select().from(airlines).where(inArray(airlines.icao, airlineCodes)) : Promise.resolve([]),
+    airportCodes.length ? db.select().from(refAirports).where(or(inArray(refAirports.icao, airportCodes), inArray(refAirports.iata, airportCodes))) : Promise.resolve([]),
+    airportCodes.length ? db.select().from(airports).where(or(inArray(airports.icao, airportCodes), inArray(airports.iata, airportCodes))) : Promise.resolve([]),
+    airlineCodes.length ? db.select().from(refAirlines).where(or(inArray(refAirlines.icao, airlineCodes), inArray(refAirlines.iata, airlineCodes))) : Promise.resolve([]),
+    airlineCodes.length ? db.select().from(airlines).where(or(inArray(airlines.icao, airlineCodes), inArray(airlines.iata, airlineCodes))) : Promise.resolve([]),
   ])
-  const airportByIcao = new Map<string, { iata: string | null; name: string; tz: string | null }>()
-  for (const airport of [...referenceAirports, ...legacyAirports]) if (airport.icao) airportByIcao.set(airport.icao.toUpperCase(), { iata: airport.iata, name: airport.name, tz: airport.tz })
-  const airlineByIcao = new Map<string, { iata: string | null; name: string }>()
-  for (const airline of [...referenceAirlines, ...legacyAirlines]) if (airline.icao) airlineByIcao.set(airline.icao.toUpperCase(), { iata: airline.iata, name: airline.name })
+  const airportByIcao = new Map<string, AirportRef>()
+  const airportByIata = new Map<string, AirportRef>()
+  for (const airport of [...referenceAirports, ...legacyAirports]) {
+    const ref: AirportRef = { icao: airport.icao, iata: airport.iata, name: airport.name, tz: airport.tz }
+    if (ref.icao) airportByIcao.set(ref.icao.toUpperCase(), ref)
+    if (ref.iata) airportByIata.set(ref.iata.toUpperCase(), ref)
+  }
+  const airlineByIcao = new Map<string, AirlineRef>()
+  const airlineByIata = new Map<string, AirlineRef>()
+  for (const airline of [...referenceAirlines, ...legacyAirlines]) {
+    const ref: AirlineRef = { icao: airline.icao, iata: airline.iata, name: airline.name }
+    if (ref.icao) airlineByIcao.set(ref.icao.toUpperCase(), ref)
+    if (ref.iata) airlineByIata.set(ref.iata.toUpperCase(), ref)
+  }
 
   const deduped = new Map<string, HistoricalCandidate>()
   for (const item of rawCandidates) {
     const row = item.row
-    const departureTimeUtc = cleanValue(row.Track_Origin_DateTime_UTC)
-    const arrivalTimeUtc = cleanValue(row.Track_Destination_DateTime_UTC)
-    const depAirport = item.depIcao ? airportByIcao.get(item.depIcao) : null
-    const arrAirport = item.arrIcao ? airportByIcao.get(item.arrIcao) : null
-    if (criteria.departureCodes?.length && !criteria.departureCodes.some((code) => [item.depIcao, depAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
-    if (criteria.arrivalCodes?.length && !criteria.arrivalCodes.some((code) => [item.arrIcao, arrAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
-    const airlineIcao = cleanValue(row.Airline)?.toUpperCase() ?? null
-    if (criteria.airlineCodes?.length && !criteria.airlineCodes.some((code) => code.toUpperCase() === airlineIcao || code.toUpperCase() === airlineByIcao.get(airlineIcao ?? '')?.iata?.toUpperCase())) continue
-    const registration = cleanValue(row.Reg)?.toUpperCase().replace(/[\s-]+/g, '') ?? null
-    if (criteria.registration && registration !== criteria.registration.toUpperCase().replace(/[\s-]+/g, '')) continue
-    const departureInstant = parseHistoricalUtc(departureTimeUtc)
-    const timezone = depAirport?.tz ?? 'UTC'
-    // Keep observations across the UTC window; local-date filtering is applied by the caller when needed.
-    // A missing timezone prevents a reliable local-date/time comparison. Keep
-    // the observation as incomplete instead of dropping it or inventing UTC.
-    if (criteria.departureTime && depAirport?.tz && !withinLocalTime(departureInstant, criteria.departureTime, criteria.timeWindowMinutes ?? 90, timezone)) continue
-    const callsign = cleanValue(row.Callsign) ?? ''
-    if (criteria.callsigns?.length && !criteria.callsigns.includes(compactCode(callsign))) continue
+    let candidate: HistoricalCandidate
+    let depIcao = item.depIcao
+    let arrIcao = item.arrIcao
 
-    const candidate: HistoricalCandidate = {
+    if (item.format === 'bts') {
+      const reporting = cleanValue(row.Reporting_Airline)?.toUpperCase() ?? ''
+      const number = cleanValue(row.Flight_Number_Reporting_Airline) ?? ''
+      const callsign = `${reporting}${number}`.trim()
+      if (!callsign) continue
+      const origin = item.depIata
+      const destination = item.arrIata
+      const depAirport = origin ? airportByIata.get(origin) : null
+      const arrAirport = destination ? airportByIata.get(destination) : null
+      depIcao = depAirport?.icao ?? null
+      arrIcao = arrAirport?.icao ?? null
+      if (criteria.departureCodes?.length && !criteria.departureCodes.some((code) => [origin, depIcao, depAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
+      if (criteria.arrivalCodes?.length && !criteria.arrivalCodes.some((code) => [destination, arrIcao, arrAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
+      if (criteria.callsigns?.length && !criteria.callsigns.includes(compactCode(callsign))) continue
+      const airline = reporting ? airlineByIata.get(reporting) ?? airlineByIcao.get(reporting) ?? null : null
+      if (criteria.airlineCodes?.length && !criteria.airlineCodes.some((code) => [reporting, airline?.iata, airline?.icao].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
+      const registration = cleanValue(row.Tail_Number)?.toUpperCase().replace(/[\s-]+/g, '') ?? null
+      if (criteria.registration && registration !== criteria.registration.toUpperCase().replace(/[\s-]+/g, '')) continue
+      const flightDate = dateKey(row.FlightDate) ?? criteria.date
+      const depClock = btsClock(cleanValue(row.CRSDepTime))
+      const arrClock = btsClock(cleanValue(row.CRSArrTime))
+      const depInstant = depAirport?.tz && depClock ? localToUtc(`${flightDate}T${depClock}`, depAirport.tz) : null
+      const arrivalDate = depClock && arrClock && arrClock <= depClock ? nextDate(flightDate) : flightDate
+      const arrInstant = arrAirport?.tz && arrClock ? localToUtc(`${arrivalDate}T${arrClock}`, arrAirport.tz) : null
+      if (criteria.departureTime && depAirport?.tz && !withinLocalTime(depInstant, criteria.departureTime, criteria.timeWindowMinutes ?? 90, depAirport.tz)) continue
+      const cancelled = numericFlag(row.Cancelled)
+      const diverted = numericFlag(row.Diverted)
+      candidate = {
+        datasetKey: item.datasetKey,
+        datasetKeys: [item.datasetKey],
+        source: item.source,
+        callsign,
+        airlineIcao: airline?.icao ?? (reporting || null),
+        registration,
+        aircraftType: cleanValue(row.Aircraft_Type),
+        aircraftTypeDetail: null,
+        departureAirport: depIcao ?? origin,
+        arrivalAirport: arrIcao ?? destination,
+        departureIata: origin,
+        arrivalIata: destination,
+        departureAirportName: depAirport?.name ?? null,
+        arrivalAirportName: arrAirport?.name ?? null,
+        trackOriginLat: null,
+        trackOriginLon: null,
+        trackDestinationLat: null,
+        trackDestinationLon: null,
+        departureTimeUtc: depInstant?.toISOString() ?? null,
+        arrivalTimeUtc: arrInstant?.toISOString() ?? null,
+        routeValidation: origin && destination ? `${origin}-${destination}` : null,
+        license: 'Public domain (US government work)',
+        attribution: 'U.S. DOT Bureau of Transportation Statistics · Reporting Carrier On-Time Performance',
+        status: cancelled ? 'cancelled' : diverted ? 'diverted' : arrInstant ? 'arrived' : null,
+      }
+    } else {
+      const departureTimeUtc = cleanValue(row.Track_Origin_DateTime_UTC)
+      const arrivalTimeUtc = cleanValue(row.Track_Destination_DateTime_UTC)
+      const depAirport = depIcao ? airportByIcao.get(depIcao) : null
+      const arrAirport = arrIcao ? airportByIcao.get(arrIcao) : null
+      if (criteria.departureCodes?.length && !criteria.departureCodes.some((code) => [depIcao, depAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
+      if (criteria.arrivalCodes?.length && !criteria.arrivalCodes.some((code) => [arrIcao, arrAirport?.iata].some((value) => value?.toUpperCase() === code.toUpperCase()))) continue
+      const airlineIcao = cleanValue(row.Airline)?.toUpperCase() ?? null
+      if (criteria.airlineCodes?.length && !criteria.airlineCodes.some((code) => code.toUpperCase() === airlineIcao || code.toUpperCase() === airlineByIcao.get(airlineIcao ?? '')?.iata?.toUpperCase())) continue
+      const registration = cleanValue(row.Reg)?.toUpperCase().replace(/[\s-]+/g, '') ?? null
+      if (criteria.registration && registration !== criteria.registration.toUpperCase().replace(/[\s-]+/g, '')) continue
+      const departureInstant = parseHistoricalUtc(departureTimeUtc)
+      const timezone = depAirport?.tz ?? 'UTC'
+      if (criteria.departureTime && depAirport?.tz && !withinLocalTime(departureInstant, criteria.departureTime, criteria.timeWindowMinutes ?? 90, timezone)) continue
+      const callsign = cleanValue(row.Callsign) ?? ''
+      if (criteria.callsigns?.length && !criteria.callsigns.includes(compactCode(callsign))) continue
+      candidate = {
         datasetKey: item.datasetKey,
         datasetKeys: [item.datasetKey],
         source: item.source,
@@ -147,8 +244,8 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
         registration,
         aircraftType: cleanValue(row.AC_Type),
         aircraftTypeDetail: cleanValue(row.AC_Type_Detailed),
-        departureAirport: item.depIcao,
-        arrivalAirport: item.arrIcao,
+        departureAirport: depIcao,
+        arrivalAirport: arrIcao,
         departureIata: depAirport?.iata ?? null,
         arrivalIata: arrAirport?.iata ?? null,
         departureAirportName: depAirport?.name ?? null,
@@ -160,8 +257,13 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
         departureTimeUtc,
         arrivalTimeUtc,
         routeValidation: cleanValue(row.Route_Validation_Based_on_Callsign),
+        license: 'ODbL',
+        attribution: 'MrAirspace / adsblol initiative',
+        status: arrivalTimeUtc ? 'arrived' : null,
       }
-    const key = [compactCode(callsign), item.depIcao ?? '', item.arrIcao ?? '', departureTimeUtc ?? '', registration ?? ''].join('|')
+    }
+
+    const key = [compactCode(candidate.callsign), depIcao ?? '', arrIcao ?? '', candidate.departureTimeUtc ?? '', candidate.registration ?? ''].join('|')
     const existing = deduped.get(key)
     if (existing) {
       if (!existing.datasetKeys.includes(item.datasetKey)) existing.datasetKeys.push(item.datasetKey)
@@ -178,6 +280,69 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
       ? 'Installed historical datasets covering this date were searched and contained no matching observation.'
       : `${candidates.length} historical observation${candidates.length === 1 ? '' : 's'} found. Review each candidate; these are not confirmed future schedules.`,
   }
+}
+
+function dateKey(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  const text = cleanValue(value)
+  return text ? text.slice(0, 10) : null
+}
+
+function btsClock(value: string | null): string | null {  if (!value) return null
+  const digits = value.replace(/\D/g, '').padStart(4, '0').slice(-4)
+  const hour = Number(digits.slice(0, 2))
+  const minute = Number(digits.slice(2))
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || hour > 23 || minute > 59) return null
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+function nextDate(date: string): string {
+  const value = new Date(`${date}T00:00:00.000Z`)
+  value.setUTCDate(value.getUTCDate() + 1)
+  return value.toISOString().slice(0, 10)
+}
+
+function numericFlag(value: unknown): boolean {
+  if (value === true) return true
+  const number = Number(value)
+  return Number.isFinite(number) && number === 1
+}
+
+export async function queryBtsCriteria(duckdb: unknown, filePath: string, criteria: HistoricalSearchCriteria): Promise<Array<Record<string, unknown>>> {
+  return new Promise((resolve, reject) => {
+    type DuckDb = { connect(): DuckCon; close(cb: (err: Error | null) => void): void }
+    type DuckCon = { all: (sql: string, ...args: unknown[]) => void }
+    const connection = new (duckdb as { Database: new (path: string) => DuckDb }).Database(':memory:')
+    const con = connection.connect()
+    const where = [
+      'TRY_CAST("FlightDate" AS DATE) = CAST(? AS DATE)',
+    ]
+    const params: unknown[] = [filePath, criteria.date]
+    const callsigns = [...new Set((criteria.callsigns ?? []).map(compactCode).filter(Boolean))]
+    if (callsigns.length) {
+      where.push(`regexp_replace(upper(concat(coalesce("Reporting_Airline", ''), coalesce("Flight_Number_Reporting_Airline", ''))), '[^A-Z0-9]', '', 'g') IN (${callsigns.map(() => '?').join(',')})`)
+      params.push(...callsigns)
+    }
+    const addCodeFilter = (column: string, values: string[] | undefined) => {
+      const codes = [...new Set((values ?? []).map((value) => value.trim().toUpperCase()).filter(Boolean))]
+      if (!codes.length) return
+      where.push(`upper("${column}") IN (${codes.map(() => '?').join(',')})`)
+      params.push(...codes)
+    }
+    addCodeFilter('Origin', criteria.departureCodes)
+    addCodeFilter('Dest', criteria.arrivalCodes)
+    addCodeFilter('Reporting_Airline', criteria.airlineCodes)
+    if (criteria.registration) {
+      where.push(`regexp_replace(upper(coalesce("Tail_Number", '')), '[^A-Z0-9]', '', 'g') = ?`)
+      params.push(criteria.registration.toUpperCase().replace(/[\s-]+/g, ''))
+    }
+    const sqlText = `SELECT * FROM read_parquet(?) WHERE ${where.join(' AND ')} LIMIT 3000`
+    con.all(sqlText, ...params, (error: Error | null, rows: Array<Record<string, unknown>>) => {
+      connection.close((closeError) => { if (closeError) console.error('duckdb close error', closeError) })
+      if (error) reject(error)
+      else resolve(rows ?? [])
+    })
+  })
 }
 
 function compactCode(value: string): string {

@@ -9,7 +9,7 @@ const PROVIDER_DESCRIPTIONS: Record<string, { description: string; signupUrl: st
   airlabs: { description: 'Near-term schedules, realtime flights, flight info and delays. Only covers ~10 hours ahead on the free plan.', signupUrl: 'https://airlabs.co/signup', terms: 'Free plan available; paid plans for higher limits' },
   ryanair: { description: 'Ryanair’s public timetable for its own routes on upcoming dates. No API key required.', signupUrl: 'https://www.ryanair.com', terms: 'Free public timetable; Ryanair network and future dates only' },
   'adsb.lol': { description: 'Live ADS-B positions via community aggregator.', signupUrl: 'https://adsb.lol', terms: 'Free, ODbL license' },
-  opensky: { description: 'ADS-B state vectors and historical flight batches.', signupUrl: 'https://opensky-network.org', terms: 'Free account with OAuth2 credentials' },
+  opensky: { description: 'ADS-B historical flight batches and live state vectors. Requires a free OpenSky account with OAuth2 client credentials (not a paid key).', signupUrl: 'https://opensky-network.org', terms: 'Free account; configure GF_OPENSKY_CLIENT_ID and GF_OPENSKY_CLIENT_SECRET' },
   adsbdb: { description: 'Aircraft enrichment by registration or Mode-S hex.', signupUrl: 'https://www.adsbdb.com', terms: 'Free, no key required' },
   aerodatabox: { description: 'Future schedules up to 365 days, historical data, flight status.', signupUrl: 'https://aerodatabox.com', terms: 'Free tier non-commercial, 7-day cache limit' },
   serpapi: { description: 'Google Flights search and fare comparison. Results are flight offers, not verified operations.', signupUrl: 'https://serpapi.com', terms: 'Free tier available; paid plans for higher limits' },
@@ -100,6 +100,7 @@ export function ProviderSettings() {
         const info = PROVIDER_DESCRIPTIONS[provider.id] ?? { description: '', signupUrl: '', terms: '' }
         const implemented = provider.implemented ?? false
         const keyless = provider.id === 'ryanair'
+        const envOnly = provider.id === 'opensky'
         const result = testResults[provider.id]
         return (
           <div className="data-panel provider-card" key={provider.id}>
@@ -123,7 +124,7 @@ export function ProviderSettings() {
               {provider.usedFor.length > 0 && <span className="form-note">Used for: {provider.usedFor.join(', ')}</span>}
             </div>
 
-            {implemented && !keyless && (
+            {implemented && !keyless && !envOnly && (
               <div className="provider-credential">
                 <div className="field">
                   <label htmlFor={`secret-${provider.id}`}>API key</label>
@@ -161,6 +162,26 @@ export function ProviderSettings() {
                     {testing[provider.id] ? 'Testing…' : 'Test connection'}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {envOnly && (
+              <p className="form-note provider-unavailable">
+                Set GF_OPENSKY_CLIENT_ID and GF_OPENSKY_CLIENT_SECRET from a free OpenSky account, then use Test connection.
+              </p>
+            )}
+
+            {envOnly && implemented && (
+              <div className="provider-credential__actions">
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={testing[provider.id]}
+                  onClick={() => void testConnection(provider.id)}
+                  aria-busy={testing[provider.id]}
+                >
+                  {testing[provider.id] ? 'Testing…' : 'Test connection'}
+                </button>
               </div>
             )}
 

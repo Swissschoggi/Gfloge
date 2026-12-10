@@ -15,7 +15,7 @@ export const KNOWN_PROVIDERS = [
   { id: 'airlabs', displayName: 'AirLabs', capabilities: ['schedule'], attribution: 'AirLabs schedule data', implemented: true },
   { id: 'ryanair', displayName: 'Ryanair timetable', capabilities: ['schedule'], attribution: 'Ryanair public timetable · ryanair.com', implemented: true },
   { id: 'adsb.lol', displayName: 'adsb.lol', capabilities: ['livePositions'], attribution: 'ODbL data via adsb.lol', implemented: true },
-  { id: 'opensky', displayName: 'OpenSky Network', capabilities: ['livePositions', 'historical'], attribution: 'OpenSky Network data', implemented: false },
+  { id: 'opensky', displayName: 'OpenSky Network', capabilities: ['livePositions', 'historical'], attribution: 'OpenSky Network data · opensky-network.org', implemented: true },
   { id: 'adsbdb', displayName: 'adsbdb', capabilities: ['airframeInfo'], attribution: 'adsbdb aircraft data (PlaneBase)', implemented: false },
   { id: 'aerodatabox', displayName: 'AeroDataBox', capabilities: ['schedule', 'livePositions', 'historical'], attribution: 'AeroDataBox data', implemented: false },
   { id: 'serpapi', displayName: 'SerpApi (Google Flights)', capabilities: ['flight_discovery', 'flight_prices'], attribution: 'Google Flights data via SerpApi', implemented: true },
