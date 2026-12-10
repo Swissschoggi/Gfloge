@@ -1,7 +1,7 @@
 // Domain routes: board, airport/airline lookup, flight lookup/creation,
 // user flight relations, positions, alerts, stats, CSV export, admin providers.
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   airports,
   flights,
@@ -18,6 +18,7 @@ import {
 import type { Db } from '@gfloge/db'
 import {
   addUserFlightSchema,
+  bulkUserFlightSchema,
   distanceKm,
   flightSearchSchema,
   localToUtc,
@@ -511,6 +512,48 @@ export function registerDomainRoutes(app: FastifyInstance): void {
       await db.delete(manualFlights).where(and(eq(manualFlights.id, uf.manualFlightId), eq(manualFlights.userId, userId)))
     }
     return { ok: true }
+  })
+
+  // Bulk changes for post-import cleanup. Ownership is checked for every id
+  // before anything is written, so a mistaken/forged id never partially applies.
+  app.post('/api/v1/user-flights/bulk', { config: { rateLimit: { max: 30, timeWindow: 60_000 } } }, async (req, reply) => {
+    const parsed = bulkUserFlightSchema.safeParse(req.body)
+    if (!parsed.success) {
+      return reply.code(400).send({ error: { code: 'validation', message: parsed.error.issues[0]?.message ?? 'Invalid bulk request.' } })
+    }
+    const userId = requireUser(req).id
+    const ids = [...new Set(parsed.data.ids)]
+    const rows = await db
+      .select()
+      .from(userFlights)
+      .where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+    if (rows.length !== ids.length) {
+      return reply.code(404).send({ error: { code: 'not_found', message: 'Some of those flights are not in your logbook.' } })
+    }
+
+    if (parsed.data.delete) {
+      await db.delete(userFlights).where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+      const manualIds = rows.map((row) => row.manualFlightId).filter((value): value is string => !!value)
+      if (manualIds.length > 0) {
+        await db.delete(manualFlights).where(and(eq(manualFlights.userId, userId), inArray(manualFlights.id, manualIds)))
+      }
+      return { deleted: rows.length }
+    }
+
+    if (parsed.data.tripId !== undefined && parsed.data.tripId !== null) {
+      const trip = await db
+        .select({ id: trips.id })
+        .from(trips)
+        .where(and(eq(trips.id, parsed.data.tripId), eq(trips.userId, userId)))
+        .limit(1)
+      if (!trip[0]) return reply.code(404).send({ error: { code: 'not_found', message: 'That trip does not belong to your account.' } })
+    }
+
+    const update: Partial<typeof userFlights.$inferInsert> = { updatedAt: new Date() }
+    if (parsed.data.cabin !== undefined) update.cabin = parsed.data.cabin
+    if (parsed.data.tripId !== undefined) update.tripId = parsed.data.tripId
+    await db.update(userFlights).set(update).where(and(eq(userFlights.userId, userId), inArray(userFlights.id, ids)))
+    return { updated: rows.length }
   })
 
   // ----- Flight detail -----

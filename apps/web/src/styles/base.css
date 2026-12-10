@@ -146,6 +146,20 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 /* ===== Search + chips ===== */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+
+/* Bulk actions on the logbook */
+.bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--space-s) var(--space-m);
+  padding: var(--space-s) var(--space-m);
+  border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--surface-2);
+}
+.bulk-bar__count { margin: 0; max-width: none; font-size: var(--step--1); font-weight: 600; }
+.bulk-bar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.bulk-bar .select { min-height: 44px; }
+.logtable__select { width: 2.5rem; }
+.logtable__select input { width: 20px; height: 20px; accent-color: var(--accent); }
+table.logtable tbody tr.logtable__row--selected { background: var(--accent-soft); }
 .searchfield { position: relative; flex: 1 1 18rem; min-width: 0; color: var(--ink-3); }
 .searchfield svg { position: absolute; inset-block: 0; inset-inline-start: var(--space-m); margin-block: auto; pointer-events: none; }
 .searchfield input {
@@ -325,6 +339,7 @@ table.logtable th:last-child, table.logtable td:last-child { padding-inline-end:
   table.logtable { font-size: 9.5pt; }
   table.logtable th { background: #f2f2f2 !important; color: #000 !important; }
   table.logtable th:last-child, table.logtable td:last-child { display: none; }
+  table.logtable .logtable__select { display: none; }
   tr, .data-panel { break-inside: avoid; }
   @page { margin: 14mm; }
 }

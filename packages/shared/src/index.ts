@@ -98,6 +98,19 @@ export const updateUserFlightSchema = z.object({
 })
 export type UpdateUserFlightInput = z.infer<typeof updateUserFlightSchema>
 
+/** Apply one change to many logbook entries. */
+export const bulkUserFlightSchema = z
+  .object({
+    ids: z.array(z.string().uuid()).min(1).max(500),
+    delete: z.boolean().optional(),
+    cabin: z.enum(CABIN_CLASSES).optional(),
+    tripId: z.string().uuid().nullable().optional(),
+  })
+  .refine((value) => value.delete === true || value.cabin !== undefined || value.tripId !== undefined, {
+    message: 'Choose a change to apply.',
+  })
+export type BulkUserFlightInput = z.infer<typeof bulkUserFlightSchema>
+
 // ===== Lookups =====
 
 export const flightLookupSchema = z.object({
