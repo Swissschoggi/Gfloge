@@ -8,6 +8,11 @@ import { Combobox } from '../components/Combobox'
 
 type Mode = 'track' | 'log'
 
+function localDateKey(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 export function AddFlightPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -16,10 +21,8 @@ export function AddFlightPage() {
   const [departure, setDeparture] = useState<AirportSearchResult | null>(null)
   const [arrival, setArrival] = useState<AirportSearchResult | null>(null)
   const [airline, setAirline] = useState<AirlineSearchResult | null>(null)
-  const [date, setDate] = useState(() => {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-  })
+  const [date, setDate] = useState(() => localDateKey())
+  const today = localDateKey()
   const [departureTime, setDepartureTime] = useState('')
   const [registration, setRegistration] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -76,9 +79,25 @@ export function AddFlightPage() {
     mutationFn: (token: string) => api.post<{ flightId: string; manualFlightId?: string; userFlightId?: string; kind: string }>('/api/v1/flights/resolve', { token }),
   })
 
+  function chooseMode(next: Mode) {
+    setMode(next)
+    // Keep the date inside the mode it belongs to instead of silently saving a
+    // "tracked" flight in the past or a "logged" flight in the future.
+    if (next === 'track' && date < today) setDate(today)
+    if (next === 'log' && date > today) setDate(today)
+  }
+
   async function lookupFlight(event: FormEvent) {
     event.preventDefault()
     setError(null)
+    if (mode === 'track' && date < today) {
+      setError('Tracking is for upcoming flights. Pick today or a later date, or switch to Log a past flight.')
+      return
+    }
+    if (mode === 'log' && date > today) {
+      setError('Logging is for flights that already happened. Pick today or an earlier date, or switch to Track upcoming.')
+      return
+    }
     setSearched(true)
     setSelected(null)
     try {
@@ -139,14 +158,18 @@ export function AddFlightPage() {
 
       <fieldset className="add-flight-mode">
         <legend>Choose a record</legend>
-        <div className="add-flight-mode__options">
-          <button type="button" className={mode === 'track' ? 'btn' : 'btn-outline'} aria-pressed={mode === 'track'} onClick={() => setMode('track')}>
+        <div className="segmented">
+          <span className="segmented__indicator" data-position={mode} aria-hidden="true" />
+          <button type="button" className="segmented__option" aria-pressed={mode === 'track'} onClick={() => chooseMode('track')}>
             Track upcoming
           </button>
-          <button type="button" className={mode === 'log' ? 'btn' : 'btn-outline'} aria-pressed={mode === 'log'} onClick={() => setMode('log')}>
+          <button type="button" className="segmented__option" aria-pressed={mode === 'log'} onClick={() => chooseMode('log')}>
             Log a past flight
           </button>
         </div>
+        <p className="hint">
+          {mode === 'track' ? 'For flights today or later. They appear on the Board and become logbook entries after landing.' : 'For flights that already happened. They go straight into your logbook.'}
+        </p>
       </fieldset>
 
       <div className="add-flight-workspace">
@@ -189,7 +212,17 @@ export function AddFlightPage() {
             </div>
             <div className="field">
               <label htmlFor="date">Travel date</label>
-              <input id="date" className="input" type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+              <input
+                id="date"
+                className="input"
+                type="date"
+                required
+                min={mode === 'track' ? today : undefined}
+                max={mode === 'log' ? today : undefined}
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+              />
+              <p className="hint">{mode === 'track' ? 'Today or later.' : 'Today or earlier.'}</p>
             </div>
             <div className="field">
               <label htmlFor="departureTime">Approx. departure time</label>

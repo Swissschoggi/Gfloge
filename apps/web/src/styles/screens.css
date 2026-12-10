@@ -585,6 +585,59 @@
   gap: var(--space-xs);
 }
 
+/* Segmented control: one pill, sliding indicator, no second blue button. */
+.segmented {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  padding: var(--space-3xs);
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.segmented__indicator {
+  position: absolute;
+  top: var(--space-3xs);
+  bottom: var(--space-3xs);
+  left: var(--space-3xs);
+  width: calc(50% - var(--space-3xs));
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: transform var(--dur) var(--ease);
+}
+
+.segmented__indicator[data-position="log"] {
+  transform: translateX(100%);
+}
+
+.segmented__option {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 var(--space-m);
+  border-radius: var(--radius-pill);
+  color: var(--ink-3);
+  font-size: var(--step--1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.segmented__option[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.segmented__option:hover {
+  color: var(--ink);
+}
+
 .add-flight-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(21rem, .85fr);
