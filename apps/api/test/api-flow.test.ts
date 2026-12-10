@@ -96,6 +96,40 @@ test('manual flight creation is private to its owner', { skip: !hasDb }, async (
   assert.equal(otherDetail.statusCode, 404)
 })
 
+test('push devices are listed per account and revocation is owner-only', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const marta = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const admin = await loginAs(app, 'admin@gfloge.demo', 'demo-admin-1')
+  const endpoint = `https://push.example.test/${Date.now()}`
+
+  const created = await app.inject({
+    method: 'POST',
+    url: '/api/v1/push/subscriptions',
+    headers: { cookie: marta },
+    payload: { endpoint, keys: { p256dh: 'test-p256dh', auth: 'test-auth' }, userAgent: 'TestBrowser/1.0' },
+  })
+  assert.equal(created.statusCode, 200, created.body)
+
+  const list = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: marta } })
+  assert.equal(list.statusCode, 200)
+  const mine = (list.json() as { subscriptions: Array<{ id: string; endpoint: string; userAgent: string | null }> }).subscriptions
+  const device = mine.find((row) => row.endpoint === endpoint)
+  assert.ok(device, 'the subscribed device must be listed')
+  assert.equal(device.userAgent, 'TestBrowser/1.0')
+
+  const adminList = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: admin } })
+  assert.equal((adminList.json() as { subscriptions: Array<{ endpoint: string }> }).subscriptions.some((row) => row.endpoint === endpoint), false, 'other accounts must not see the device')
+
+  const stolen = await app.inject({ method: 'DELETE', url: `/api/v1/push/subscriptions/${device.id}`, headers: { cookie: admin } })
+  assert.equal(stolen.statusCode, 404, 'only the owner can revoke a device')
+
+  const removed = await app.inject({ method: 'DELETE', url: `/api/v1/push/subscriptions/${device.id}`, headers: { cookie: marta } })
+  assert.equal(removed.statusCode, 200)
+  const after = await app.inject({ method: 'GET', url: '/api/v1/push/subscriptions', headers: { cookie: marta } })
+  assert.equal((after.json() as { subscriptions: Array<{ endpoint: string }> }).subscriptions.some((row) => row.endpoint === endpoint), false)
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

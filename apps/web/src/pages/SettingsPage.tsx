@@ -250,12 +250,79 @@ function CalendarSettings() {
 }
 
 
+type PushDevice = {
+  id: string
+  endpoint: string
+  userAgent: string | null
+  createdAt: string
+  lastUsedAt: string | null
+  failureCount: number
+}
+
+function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return 'Unknown browser'
+  const browser = /Edg\//.test(userAgent) ? 'Edge'
+    : /OPR\//.test(userAgent) ? 'Opera'
+    : /Firefox\//.test(userAgent) ? 'Firefox'
+    : /Chrome\//.test(userAgent) ? 'Chrome'
+    : /Safari\//.test(userAgent) ? 'Safari'
+    : 'Browser'
+  const os = /Android/.test(userAgent) ? 'Android'
+    : /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
+    : /Windows/.test(userAgent) ? 'Windows'
+    : /Mac OS X/.test(userAgent) ? 'macOS'
+    : /Linux/.test(userAgent) ? 'Linux'
+    : ''
+  return os ? `${browser} on ${os}` : browser
+}
+
 function NotificationSettings() {
+  const queryClient = useQueryClient()
   const [supported] = useState(() => 'serviceWorker' in navigator && 'PushManager' in window)
   const [permission, setPermission] = useState(() => (supported ? Notification.permission : 'unsupported'))
+  const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const vapid = useQuery({ queryKey: ['vapid'], queryFn: () => api.get<{ publicKey: string }>('/api/v1/push/vapid-public-key'), enabled: supported })
+  const devices = useQuery({
+    queryKey: ['push-devices'],
+    queryFn: () => api.get<{ subscriptions: PushDevice[] }>('/api/v1/push/subscriptions'),
+  })
+
+  useEffect(() => {
+    if (!supported) return
+    let cancelled = false
+    navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => { if (!cancelled) setCurrentEndpoint(subscription?.endpoint ?? null) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [supported])
+
+  function refreshDevices() {
+    void queryClient.invalidateQueries({ queryKey: ['push-devices'] })
+  }
+
+  const revoke = useMutation({
+    mutationFn: (device: PushDevice) => api.delete(`/api/v1/push/subscriptions/${device.id}`),
+    onSuccess: async (_result, device) => {
+      setError(null)
+      if (device.endpoint === currentEndpoint) {
+        try {
+          const registration = await navigator.serviceWorker.ready
+          const subscription = await registration.pushManager.getSubscription()
+          await subscription?.unsubscribe()
+        } catch {
+          // The row is gone on the server either way.
+        }
+        setCurrentEndpoint(null)
+      }
+      setMessage('Device revoked. It will no longer receive notifications.')
+      refreshDevices()
+    },
+    onError: (cause) => setError((cause as Error).message),
+  })
+
   async function enable() {
     setError(null); setMessage(null)
     if (!supported) { setError('Push notifications are not supported in this browser.'); return }
@@ -263,42 +330,92 @@ function NotificationSettings() {
       const perm = await Notification.requestPermission()
       setPermission(perm)
       if (perm !== 'granted') { setError('Permission was not granted.'); return }
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid.data!.publicKey })
-      const json = sub.toJSON()
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid.data!.publicKey })
+      const json = subscription.toJSON()
       await api.post('/api/v1/push/subscriptions', { endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent })
+      setCurrentEndpoint(json.endpoint ?? null)
       setMessage('This device is subscribed.')
-    } catch (e) { setError((e as Error).message) }
+      refreshDevices()
+    } catch (cause) { setError((cause as Error).message) }
   }
+
   async function disable() {
     setError(null); setMessage(null)
     try {
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription()
-      if (sub) { await api.delete('/api/v1/push/subscriptions', { endpoint: sub.endpoint }); await sub.unsubscribe() }
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.getSubscription()
+      if (subscription) {
+        await api.delete('/api/v1/push/subscriptions', { endpoint: subscription.endpoint })
+        await subscription.unsubscribe()
+      }
+      setCurrentEndpoint(null)
       setMessage('This device is unsubscribed.')
-    } catch (e) { setError((e as Error).message) }
+      refreshDevices()
+    } catch (cause) { setError((cause as Error).message) }
   }
+
   async function test() {
     setError(null); setMessage(null)
-    try { const r = await api.post<{ sent: number }>('/api/v1/push/test'); setMessage(`Sent ${r.sent} test notification(s).`) }
-    catch (e) { setError((e as Error).message) }
+    try {
+      const result = await api.post<{ sent: number }>('/api/v1/push/test')
+      setMessage(`Sent ${result.sent} test notification(s).`)
+    } catch (cause) { setError((cause as Error).message) }
   }
+
+  const deviceCount = devices.data?.subscriptions.length ?? 0
+
   return (
-    <div className="data-panel">
-      <h2 className="data-panel__title">Notifications</h2>
-      <p className="form-note">Opt in to web push notifications for flight changes. Permission is requested only when you enable.</p>
-      {!supported && <p role="alert" className="form-error">Push notifications are not supported in this browser.</p>}
-      {supported && <p className="form-note">Permission: {permission}</p>}
-      <div className="actions-row">
-        <button className="btn" type="button" disabled={!supported || permission === 'denied' || vapid.isPending} onClick={() => void enable()}>Enable on this device</button>
-        <button className="btn-outline" type="button" disabled={!supported} onClick={() => void disable()}>Disable on this device</button>
-        <button className="btn-outline" type="button" disabled={!supported || permission !== 'granted'} onClick={() => void test()}>Send test</button>
+    <div className="settings-stack">
+      <div className="data-panel">
+        <h2 className="data-panel__title">Notifications</h2>
+        <p className="form-note">Opt in to web push notifications for flight changes. Permission is requested only when you enable.</p>
+        {!supported && <p role="alert" className="form-error">Push notifications are not supported in this browser.</p>}
+        {supported && <p className="form-note">Permission: {permission}</p>}
+        <div className="actions-row" style={{ marginTop: 0 }}>
+          <button className="btn" type="button" disabled={!supported || permission === 'denied' || vapid.isPending} onClick={() => void enable()}>Enable on this device</button>
+          <button className="btn-outline" type="button" disabled={!supported} onClick={() => void disable()}>Disable on this device</button>
+          <button className="btn-outline" type="button" disabled={deviceCount === 0} onClick={() => void test()}>Send test</button>
+        </div>
+        {permission === 'denied' && <p role="alert" className="form-error">Permission denied. Enable notifications in browser settings.</p>}
+        {message && <p role="status" className="form-note">{message}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
       </div>
-      {permission === 'denied' && <p role="alert" className="form-error">Permission denied. Enable notifications in browser settings.</p>}
-      {message && <p role="status" className="form-note">{message}</p>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-      <p className="form-note">Anyone with access to this device can see notifications. Flight details in notifications are limited.</p>
+
+      <div className="data-panel">
+        <h2 className="data-panel__title">Subscribed devices</h2>
+        <p className="form-note">Every browser that can receive notifications for this account. Revoke a device you no longer use.</p>
+        {devices.isPending && <div className="skeleton skeleton-card" aria-busy="true" />}
+        {devices.isError && <p role="alert" className="form-error">Could not load subscribed devices. {(devices.error as Error).message}</p>}
+        {devices.data && deviceCount === 0 && <p className="form-note">No devices are subscribed.</p>}
+        {devices.data && deviceCount > 0 && (
+          <ul className="device-list">
+            {devices.data.subscriptions.map((device) => (
+              <li key={device.id} className="device-row">
+                <div className="device-row__body">
+                  <span className="device-row__name">
+                    {describeDevice(device.userAgent)}
+                    {device.endpoint === currentEndpoint && <span className="tag">This device</span>}
+                  </span>
+                  <small>
+                    Added {new Date(device.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+                    {device.lastUsedAt ? ` · last used ${new Date(device.lastUsedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ' · not used yet'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="btn-quiet-danger"
+                  disabled={revoke.isPending && revoke.variables?.id === device.id}
+                  onClick={() => revoke.mutate(device)}
+                  aria-label={`Revoke notifications for ${describeDevice(device.userAgent)}`}
+                >
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

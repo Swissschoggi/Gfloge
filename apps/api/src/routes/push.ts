@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { instanceSettings, pushSubscriptions, users, userFlights, notificationDeliveries, flightNotificationState } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
@@ -53,6 +53,44 @@ export function registerPushRoutes(app: FastifyInstance): void {
     const parsed = z.object({ endpoint: z.string().url() }).safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ error: { code: 'validation', message: 'endpoint is required.' } })
     await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.endpoint, parsed.data.endpoint), eq(pushSubscriptions.userId, user.id)))
+    return { ok: true }
+  })
+
+  // Device management: list every browser this account has subscribed so a
+  // lost phone can be revoked from another device.
+  app.get('/api/v1/push/subscriptions', async (req) => {
+    const user = requireUser(req)
+    const rows = await db
+      .select({
+        id: pushSubscriptions.id,
+        endpoint: pushSubscriptions.endpoint,
+        userAgent: pushSubscriptions.userAgent,
+        createdAt: pushSubscriptions.createdAt,
+        lastUsedAt: pushSubscriptions.lastUsedAt,
+        failureCount: pushSubscriptions.failureCount,
+      })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, user.id))
+      .orderBy(desc(pushSubscriptions.createdAt))
+    return {
+      subscriptions: rows.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+        lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+      })),
+    }
+  })
+
+  app.delete('/api/v1/push/subscriptions/:id', async (req, reply) => {
+    const user = requireUser(req)
+    const id = String((req.params as Record<string, string>).id)
+    const rows = await db
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.userId, user.id)))
+      .limit(1)
+    if (!rows[0]) return reply.code(404).send({ error: { code: 'not_found', message: 'No subscription of yours matches.' } })
+    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, id))
     return { ok: true }
   })
 
