@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toLocalIso } from '@gfloge/shared'
+import { localToUtc, toLocalIso } from '@gfloge/shared'
 import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse, HealthPayload } from '@gfloge/shared'
 import { api, ApiError } from '../api/client'
 import { AirportCombobox } from '../components/AirportCombobox'
@@ -459,7 +459,6 @@ export function AddFlightPage() {
               />
             </details>
           )}
-          {createManual.isError && <p className="form-error" role="alert">Could not create the flight record. Check the entered airport and times, then retry.</p>}
         </aside>
       </div>
     </div>
@@ -581,6 +580,7 @@ function ManualFlightForm({
     if (candidate.aircraftRegistration) setRegistration(candidate.aircraftRegistration)
   }, [candidate])
 
+  const timeIssue = localTimeIssue(depAirport, arrAirport, depLocal, arrLocal)
   const depDebounced = useDebouncedValue(depSearch)
   const arrDebounced = useDebouncedValue(arrSearch)
   const depAirports = useQuery({
@@ -607,6 +607,10 @@ function ManualFlightForm({
       setError('Choose an arrival airport from the search results first.')
       return
     }
+    if (!depLocal || !arrLocal) {
+      setError('Enter both the departure and arrival date and time.')
+      return
+    }
     try {
       const res = (await submit({
         flightNumber: flightNumber || undefined,
@@ -616,14 +620,17 @@ function ManualFlightForm({
         departureIcao: dep.icao ?? undefined,
         arrivalIata: arr.iata ?? undefined,
         arrivalIcao: arr.icao ?? undefined,
-        departureLocal: depLocal,
-        arrivalLocal: arrLocal,
+        departureLocal: depLocal.slice(0, 16),
+        arrivalLocal: arrLocal.slice(0, 16),
         aircraftIcaoType: aircraftType ? aircraftType : undefined,
         aircraftRegistration: registration ? registration.toUpperCase() : undefined,
       })) as { manualFlightId: string } | undefined
       if (res?.manualFlightId) onCreated(res.manualFlightId)
-    } catch {
-      setError('Could not create the flight. Check the airport selections and times, then try again.')
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : ''
+      setError(message && !/failed to fetch|networkerror|load failed/i.test(message)
+        ? message
+        : 'Could not reach the server. Check your connection and try again.')
     }
   }
 
@@ -661,10 +668,12 @@ function ManualFlightForm({
         <div className="field">
           <label htmlFor="dep-time">Departure (airport local)</label>
           <input id="dep-time" className="input" type="datetime-local" required value={depLocal} onChange={(event) => setDepLocal(event.target.value)} />
+          {depAirport?.tz && <small className="form-note">{depAirport.tz}</small>}
         </div>
         <div className="field">
           <label htmlFor="arr-time">Arrival (airport local)</label>
           <input id="arr-time" className="input" type="datetime-local" required value={arrLocal} onChange={(event) => setArrLocal(event.target.value)} />
+          {arrAirport?.tz && <small className="form-note">{arrAirport.tz}</small>}
         </div>
         <div className="field">
           <label htmlFor="mf-type">Aircraft type (optional)</label>
@@ -675,16 +684,35 @@ function ManualFlightForm({
           <input id="mf-registration" className="input" style={{ maxWidth: 160, fontFamily: 'var(--font-mono)' }} value={registration} onChange={(event) => setRegistration(event.target.value.toUpperCase())} placeholder="D-ABCD" />
         </div>
       </div>
+      {timeIssue && <p className="form-error" role="alert">{timeIssue}</p>}
       {error && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
-      <button className="btn-outline" type="submit" disabled={creating}>
+      <button className="btn-outline" type="submit" disabled={creating || Boolean(timeIssue)}>
         {creating ? 'Creating…' : 'Create manual record'}
       </button>
     </form>
   )
+}
+
+function localTimeIssue(
+  departure: AirportSearchResult | null,
+  arrival: AirportSearchResult | null,
+  departureLocal: string,
+  arrivalLocal: string
+): string | null {
+  if (!departureLocal || !arrivalLocal || !departure || !arrival) return null
+  if (!departure.tz || !arrival.tz) return 'One of these airports has no known timezone, so local times cannot be resolved. Choose another airport or install the Airports reference data.'
+  try {
+    const dep = localToUtc(departureLocal.slice(0, 16), departure.tz)
+    const arr = localToUtc(arrivalLocal.slice(0, 16), arrival.tz)
+    if (arr <= dep) return 'Arrival is before departure after timezone conversion. Check the dates: an overnight arrival may need the next day.'
+  } catch {
+    return 'Could not resolve the airport timezones for these times.'
+  }
+  return null
 }
 
 function AirportPicker({
