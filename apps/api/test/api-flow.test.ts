@@ -3,6 +3,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildServer } from '../src/app.js'
+import { signFlightCandidate } from '../src/flight-search/candidate-token.js'
+import { searchAirports } from '../src/reference/search.js'
 
 const hasDb = !!process.env.DATABASE_URL
 
@@ -212,6 +214,56 @@ test('bulk logbook changes are owner-scoped and delete manual records', { skip: 
 
   const gone = await app.inject({ method: 'GET', url: `/api/v1/flights/manual:${first.manualFlightId}`, headers: { cookie: marta } })
   assert.equal(gone.statusCode, 404, 'deleting a relation removes its private manual record')
+})
+
+test('historical candidate resolve creates a complete manual record', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const cookie = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const me = await app.inject({ method: 'GET', url: '/api/v1/me', headers: { cookie } })
+  const userId = (me.json() as { me: { id: string } }).me.id
+  const [departure] = await searchAirports(app.db, 'MUC', 5)
+  const [arrival] = await searchAirports(app.db, 'VIE', 5)
+  assert.ok(departure && arrival, 'demo reference data must include MUC and VIE')
+
+  // Regression: the resolve path inserts every schema column, so a database
+  // missing any manual_flights column used to fail with a 500.
+  const token = signFlightCandidate(process.env.GF_SECRET ?? '', userId, {
+    id: 'opensky:test-historical',
+    flightId: null,
+    kind: 'historical',
+    evidence: 'historical_observation',
+    flightCode: 'OS 201',
+    airlineCode: 'AUA',
+    departureCode: departure.iata ?? departure.icao,
+    arrivalCode: arrival.iata ?? arrival.icao,
+    airline: null,
+    departure,
+    arrival,
+    departureTimeUtc: '2025-06-01T08:00:00.000Z',
+    arrivalTimeUtc: '2025-06-01T09:00:00.000Z',
+    aircraftRegistration: null,
+    aircraftType: null,
+    status: 'arrived',
+    depTerminal: null,
+    depGate: null,
+    arrTerminal: null,
+    arrGate: null,
+    arrBaggage: null,
+    source: { id: 'opensky', name: 'OpenSky Network', attribution: 'OpenSky Network · historical flight batch', license: null },
+    additionalSources: [],
+    missingFields: ['aircraftRegistration', 'aircraftType'],
+  })
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/flights/resolve',
+    headers: { cookie },
+    payload: { token },
+  })
+  assert.equal(res.statusCode, 200, res.body)
+  const { manualFlightId } = res.json() as { manualFlightId: string }
+  const detail = await app.inject({ method: 'GET', url: `/api/v1/flights/manual:${manualFlightId}`, headers: { cookie } })
+  assert.equal(detail.statusCode, 200, detail.body)
 })
 
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {

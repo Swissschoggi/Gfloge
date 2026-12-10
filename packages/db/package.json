@@ -9,6 +9,9 @@
     "./schema": "./src/schema.ts",
     "./migrate": "./src/migrate.ts"
   },
+  "scripts": {
+    "db-generate": "drizzle-kit generate"
+  },
   "dependencies": {
     "@gfloge/shared": "0.1.0",
     "drizzle-orm": "^0.45.4",

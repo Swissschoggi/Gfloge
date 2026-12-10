@@ -3,8 +3,9 @@ import { useNavigate, Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toLocalIso } from '@gfloge/shared'
 import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse, HealthPayload } from '@gfloge/shared'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import { Combobox } from '../components/Combobox'
+import { formatDate, formatLocal } from '../format'
 import { useDebouncedValue } from '../lib/useDebouncedValue'
 // StatusBadge intentionally omitted; candidate evidence labels carry source confidence.
 
@@ -138,6 +139,12 @@ export function AddFlightPage() {
       await saveRelation(resolved.flightId, undefined, mode === 'track' ? 'planned' : 'flown')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save the flight')
+      // A result that cannot be saved directly is still useful as a manual
+      // prefill: reveal the form instead of leaving the user stuck.
+      if (cause instanceof ApiError && ['candidate_expired', 'candidate_incomplete', 'candidate_source', 'reference_missing'].includes(cause.code)) {
+        setSelected(null)
+        openManual()
+      }
     }
   }
 
@@ -164,6 +171,23 @@ export function AddFlightPage() {
     window.requestAnimationFrame(() => {
       document.getElementById('manual-entry')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
     })
+  }
+
+  // One clear path: a selected result is saved from the card. Manual entry is
+  // the fallback, so close it to avoid two competing submit buttons.
+  function selectCandidate(candidate: FlightSearchCandidate) {
+    setSelected(candidate)
+    setManualId(null)
+    setError(null)
+    setManualOpen(false)
+  }
+
+  function enterManuallyInstead() {
+    // Keep the selected result's prefilled values, but drop the result itself
+    // so the manual form becomes the only action.
+    setSelected(null)
+    setError(null)
+    openManual()
   }
 
   return (
@@ -296,7 +320,7 @@ export function AddFlightPage() {
                 <ul className="candidate-list">
                   {candidates.map((candidate) => (
                     <li key={candidate.id}>
-                      <button type="button" className="candidate-card" aria-pressed={selected?.id === candidate.id} onClick={() => setSelected(candidate)}>
+                      <button type="button" className="candidate-card" aria-pressed={selected?.id === candidate.id} onClick={() => selectCandidate(candidate)}>
                         <div className="candidate-card__top">
                           <span className="candidate-card__code">{candidate.flightCode ?? 'Flight number unavailable'}</span>
                           <span className={`candidate-card__badge candidate-card__badge--${candidate.evidence}`}>{candidate.evidence.replace('_', ' ')}</span>
@@ -344,15 +368,33 @@ export function AddFlightPage() {
         <aside className="add-flight-aside">
           {(selected || manualId) && (
             <section id="save-flight" className="data-panel add-flight-selection">
-              <h2 className="data-panel__title">{mode === 'track' ? 'Save flight' : 'Add to logbook'}</h2>
+              <h2 className="data-panel__title">
+                {manualId
+                  ? mode === 'track' ? 'Save this manual record' : 'Add this manual record'
+                  : mode === 'track' ? 'Save this flight' : 'Add this flight to your logbook'}
+              </h2>
+              {selected && (
+                <p className="form-note">
+                  <strong>{selected.flightCode ?? 'Flight without number'}</strong>
+                  {' · '}
+                  {selected.departure?.iata ?? selected.departure?.icao ?? selected.departureCode ?? '?'}
+                  {' → '}
+                  {selected.arrival?.iata ?? selected.arrival?.icao ?? selected.arrivalCode ?? '?'}
+                  {selected.departureTimeUtc && (
+                    <> · {formatDate(selected.departureTimeUtc, selected.departure?.tz ?? null)} {formatLocal(selected.departureTimeUtc, selected.departure?.tz ?? null)}</>
+                  )}
+                </p>
+              )}
               <p className="form-note">
                 {manualId
                   ? mode === 'track'
                     ? 'Your manual record is ready. Save it as a planned trip so it appears on the Board.'
                     : 'Your manual record is ready. Add it to your logbook as a flown flight.'
                   : selected?.kind === 'historical'
-                    ? 'Historical observation selected. Saving creates a self-entered flown record with its source noted.'
-                    : 'Selected schedule result.'}
+                    ? 'This historical observation will be saved as a flown flight, with its source noted.'
+                    : selected?.kind === 'demo'
+                      ? 'This is sample data. It will be saved only to your own records.'
+                      : 'This search result has the route, times and aircraft details. Save it directly; no manual entry needed.'}
               </p>
               {mode === 'track' && (
                 <label style={{ display: 'flex', gap: 'var(--space-2xs)', alignItems: 'center', minHeight: 44 }}>
@@ -373,29 +415,48 @@ export function AddFlightPage() {
                   {relate.isPending || resolve.isPending ? 'Saving…' : mode === 'track' ? 'Save flight' : 'Add to logbook'}
                 </button>
               </div>
+              {selected && (
+                <p className="form-note">
+                  Something wrong with this result?{' '}
+                  <button type="button" className="quietlink" onClick={enterManuallyInstead}>Enter it manually instead</button>.
+                </p>
+              )}
             </section>
           )}
 
-          <details id="manual-entry" className="data-panel add-flight-manual" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
-            <summary>Enter flight details manually</summary>
-            <p className="form-note">Use this when the flight is not in a provider or is older than provider coverage. The flight number is on your booking or boarding pass.</p>
-            <ManualFlightForm
-              initialCode={code}
-              initialDeparture={departure}
-              initialArrival={arrival}
-              candidate={selected}
-              onCreated={async (createdManualId) => {
-                setManualId(createdManualId)
-                setSelected(null)
-                const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                window.requestAnimationFrame(() => {
-                  document.getElementById('save-flight')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-                })
+          {!manualId && (
+            <details
+              id="manual-entry"
+              className="data-panel add-flight-manual"
+              open={manualOpen}
+              onToggle={(event) => {
+                const isOpen = event.currentTarget.open
+                setManualOpen(isOpen)
+                // Opening manual entry is an explicit "instead" choice; drop the
+                // selected result so only one save action is on screen.
+                if (isOpen && selected) setSelected(null)
               }}
-              creating={createManual.isPending}
-              submit={(payload) => createManual.mutateAsync(payload)}
-            />
-          </details>
+            >
+              <summary>Enter a flight manually instead</summary>
+              <p className="form-note">Use this when search does not find the flight, or when the selected result is wrong. Saving a search result above is the normal path.</p>
+              <ManualFlightForm
+                initialCode={code}
+                initialDeparture={departure}
+                initialArrival={arrival}
+                candidate={selected}
+                onCreated={async (createdManualId) => {
+                  setManualId(createdManualId)
+                  setSelected(null)
+                  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                  window.requestAnimationFrame(() => {
+                    document.getElementById('save-flight')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+                  })
+                }}
+                creating={createManual.isPending}
+                submit={(payload) => createManual.mutateAsync(payload)}
+              />
+            </details>
+          )}
           {createManual.isError && <p className="form-error" role="alert">Could not create the flight record. Check the entered airport and times, then retry.</p>}
         </aside>
       </div>
@@ -597,8 +658,7 @@ function ManualFlightForm({
     <form className="manual-flight-form" onSubmit={(event) => void onSubmit(event)}>
       <p className="form-note" style={{ marginBottom: 'var(--space-s)' }}>
         Times are airport local wall-clock; the server converts them using each airport's timezone.
-      </p>
-      <div className="field">
+      </p>      <div className="field">
         <label htmlFor="mf-code">Flight number (optional)</label>
         <input id="mf-code" className="input" style={{ maxWidth: 220, fontFamily: 'var(--font-mono)' }} value={flightNumber} onChange={(event) => setFlightNumber(event.target.value)} placeholder="LH 371" />
       </div>
@@ -644,7 +704,7 @@ function ManualFlightForm({
         </p>
       )}
       <button className="btn-outline" type="submit" disabled={creating}>
-        {creating ? 'Creating…' : 'Create flight record'}
+        {creating ? 'Creating…' : 'Create manual record'}
       </button>
     </form>
   )
