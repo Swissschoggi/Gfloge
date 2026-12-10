@@ -12,7 +12,7 @@ No third-party account is required to use Gfloge. Manual entry is a first-class 
 - **Add flight** — search schedules where a provider is configured, or enter a flight manually. Selecting a search result fills the route, local times, airline, and aircraft type into the manual form.
 - **Explore** — flight discovery where configured, plus airports, airlines, and aircraft type reference pages.
 - **Flight detail** — status, route, times and map, with aircraft type, manufacturer and registered owner enriched from adsbdb when a registration is known.
-- **Historical lookup** — optional ADS-B quarters and US DOT months, with admin coverage/disk oversight and worker-managed downloads.
+- **Historical lookup** — optional ADS-B quarters and US DOT months, with daily catalogue discovery, worker-managed downloads, retention policies, disk budgets and coverage oversight.
 - **Stats** — totals, distance-by-year, airline, aircraft-type and tail-number rankings.
 - **Travel risk** — country lookup with advisory and conflict information.
 - **Share links** — read-only public flight and trip pages.

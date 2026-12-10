@@ -7,7 +7,7 @@
 import { runMigrations } from '@gfloge/db/migrate'
 import { createDb, closeDb } from '@gfloge/db'
 import { loadConfig } from '@gfloge/shared/config'
-import { runHistoricalSyncOnce, type HistoricalSyncResult } from '@gfloge/historical'
+import { applyHistoricalPolicy, dataDir, runHistoricalSyncOnce, syncCatalog, type HistoricalSyncResult } from '@gfloge/historical'
 import { sql } from 'drizzle-orm'
 
 const WORKER_LOCK = 738_321_002
@@ -45,11 +45,20 @@ export async function runMaintenanceOnce(): Promise<{ sessions: number; position
   }
 }
 
-async function runHistoricalSync(): Promise<HistoricalSyncResult> {
+type HistoricalJobResult = {
+  catalog: Awaited<ReturnType<typeof syncCatalog>>
+  policy: Awaited<ReturnType<typeof applyHistoricalPolicy>>
+  sync: HistoricalSyncResult
+}
+
+async function runHistoricalJob(): Promise<HistoricalJobResult> {
   const config = loadConfig()
   const { db } = createDb(config.databaseUrl)
   try {
-    return await runHistoricalSyncOnce(db)
+    const catalog = await syncCatalog(db)
+    const policy = await applyHistoricalPolicy(db, dataDir())
+    const sync = await runHistoricalSyncOnce(db)
+    return { catalog, policy, sync }
   } finally {
     await closeDb()
   }
@@ -73,12 +82,14 @@ async function main(): Promise<void> {
       }
     }
     try {
-      const sync = await runHistoricalSync()
-      if (sync.resumed || sync.installed || sync.failed || sync.verified || sync.missing) {
-        console.log('[gfloge/worker] historical sync', JSON.stringify(sync))
+      const job = await runHistoricalJob()
+      const sync = job.sync
+      if (!job.catalog.skipped || job.catalog.errors.length || job.policy.pruned || job.policy.queued
+        || sync.resumed || sync.installed || sync.failed || sync.blocked || sync.verified || sync.missing) {
+        console.log('[gfloge/worker] historical job', JSON.stringify(job))
       }
     } catch (error) {
-      console.error('[gfloge/worker] historical sync failed:', error instanceof Error ? error.message : error)
+      console.error('[gfloge/worker] historical job failed:', error instanceof Error ? error.message : error)
     }
     await new Promise((r) => setTimeout(r, HISTORICAL_INTERVAL_MS))
   }

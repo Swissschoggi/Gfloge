@@ -575,21 +575,32 @@ type HistoricalDataset = {
   lastAttemptAt: string | null
   lastVerifiedAt: string | null
   heartbeatAt: string | null
+  lastCheckedAt: string | null
+  nextExpectedAt: string | null
 }
 
 type HistoricalStatus = {
   summary: {
     installed: number
     available: number
+    expected: number
     queued: number
     downloading: number
     verifying: number
     failed: number
+    blocked: number
     missing: number
     stalled: number
     totalBytes: number
     coverage: Array<{ source: string; label: string; ranges: Array<{ start: string; end: string }> }>
   }
+  policy: {
+    autoInstall: boolean
+    keepBtsMonths: number
+    keepMrAirspaceQuarters: number
+    diskBudgetBytes: number | null
+  }
+  catalog: { lastCheckedAt: string | null; errors: string[] }
   datasets: HistoricalDataset[]
 }
 
@@ -612,6 +623,10 @@ function HistoricalData() {
   const qc = useQueryClient()
   const install = useMutation({ mutationFn: (id: string) => api.post(`/api/v1/historical/datasets/${id}/download`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }), onError: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }) })
   const remove = useMutation({ mutationFn: (id: string) => api.delete(`/api/v1/historical/datasets/${id}`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }) })
+  const checkCatalog = useMutation({
+    mutationFn: () => api.post('/api/v1/historical/catalog/check'),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }),
+  })
   if (q.isPending) return <div className="data-panel"><p>Loading dataset catalogue…</p></div>
   if (q.isError) return <div role="alert" className="form-error">Catalogue unavailable. {(q.error as Error).message}</div>
   const summary = q.data.summary
@@ -623,7 +638,15 @@ function HistoricalData() {
         <p className="form-note">
           {summary.installed} installed · {formatBytes(summary.totalBytes)} on disk · {summary.available} available to download
           {activeCount > 0 ? ` · ${activeCount} in progress` : ''}
+          {summary.expected > 0 ? ` · ${summary.expected} expected` : ''}
         </p>
+        <p className="form-note">
+          Catalog checked {q.data.catalog.lastCheckedAt ? new Date(q.data.catalog.lastCheckedAt).toLocaleString() : 'not yet'} ·{' '}
+          <button type="button" className="quietlink" onClick={() => checkCatalog.mutate()} disabled={checkCatalog.isPending}>
+            {checkCatalog.isPending ? 'Checking…' : 'Check for updates now'}
+          </button>
+        </p>
+        {q.data.catalog.errors.map((error) => <p role="alert" className="form-error" key={error}>{error}</p>)}
         {summary.coverage.length > 0 ? (
           <div>
             {summary.coverage.map((entry) => (
@@ -637,10 +660,13 @@ function HistoricalData() {
           </div>
         ) : <p className="form-note">No dataset is installed yet. Flight search will fall back to live sources and manual entry.</p>}
         {summary.failed > 0 && <p role="alert" className="form-error">{summary.failed} dataset{summary.failed === 1 ? '' : 's'} failed to download. Retry below.</p>}
+        {summary.blocked > 0 && <p role="alert" className="form-error">{summary.blocked} dataset{summary.blocked === 1 ? ' is' : 's are'} blocked by the disk policy. Adjust the policy or free space, then retry below.</p>}
         {summary.missing > 0 && <p role="alert" className="form-error">{summary.missing} installed file{summary.missing === 1 ? ' is' : 's are'} missing. Download again below.</p>}
         {summary.stalled > 0 && <p role="status" className="form-note">{summary.stalled} download{summary.stalled === 1 ? '' : 's'} look stalled; the worker will resume {summary.stalled === 1 ? 'it' : 'them'} automatically.</p>}
         <p className="form-note">Downloads run in the worker, resume partial files, and are re-verified daily. The application works without any dataset.</p>
       </div>
+
+      <HistoricalPolicyForm key={JSON.stringify(q.data.policy)} policy={q.data.policy} />
 
       <div className="data-panel">
         <h2 className="data-panel__title">Historical datasets</h2>
@@ -649,7 +675,7 @@ function HistoricalData() {
       {q.data.datasets.map((dataset) => {
         const progress = dataset.sizeBytes ? Math.min(100, Math.round((dataset.progressBytes / dataset.sizeBytes) * 100)) : null
         const isBusy = dataset.status === 'queued' || dataset.status === 'downloading' || dataset.status === 'verifying'
-        const canDownload = dataset.status === 'available' || dataset.status === 'failed' || dataset.status === 'missing'
+        const canDownload = dataset.status === 'available' || dataset.status === 'failed' || dataset.status === 'missing' || dataset.status === 'blocked'
         return (
           <div className="data-panel" key={dataset.id}>
             <h3 className="data-panel__title">{dataset.title}</h3>
@@ -671,7 +697,9 @@ function HistoricalData() {
               </p>
             )}
             {dataset.status === 'verifying' && <p className="form-note" role="status">Verifying and installing…</p>}
+            {dataset.status === 'expected' && <p className="form-note">Expected around {dataset.nextExpectedAt ? new Date(dataset.nextExpectedAt).toLocaleDateString() : 'a future release'}. No download is available yet.</p>}
             {dataset.status === 'failed' && <p role="alert" className="form-error">Download failed{dataset.attempts > 1 ? ` after ${dataset.attempts} attempts` : ''}: {dataset.error}</p>}
+            {dataset.status === 'blocked' && <p role="alert" className="form-error">{dataset.error ?? 'Blocked by the disk policy.'}</p>}
             {dataset.status === 'missing' && <p role="alert" className="form-error">{dataset.error ?? 'The installed file is missing.'}</p>}
             {dataset.status === 'installed' && (
               <p className="form-note" role="status">
@@ -687,7 +715,7 @@ function HistoricalData() {
             <div className="actions-row">
               {canDownload && (
                 <button className="btn-outline" type="button" onClick={() => install.mutate(dataset.id)} disabled={install.isPending}>
-                  {install.isPending ? 'Queueing…' : dataset.status === 'missing' ? 'Download again' : dataset.status === 'failed' ? 'Retry download' : 'Download and install'}
+                  {install.isPending ? 'Queueing…' : dataset.status === 'missing' ? 'Download again' : dataset.status === 'failed' || dataset.status === 'blocked' ? 'Retry download' : 'Download and install'}
                 </button>
               )}
               {isBusy && <button className="btn-outline" type="button" disabled>{dataset.status === 'queued' ? 'Queued…' : dataset.status === 'verifying' ? 'Verifying…' : 'Downloading…'}</button>}
@@ -699,6 +727,59 @@ function HistoricalData() {
         )
       })}
     </div>
+  )
+}
+
+function HistoricalPolicyForm({ policy }: { policy: HistoricalStatus['policy'] }) {
+  const qc = useQueryClient()
+  const save = useMutation({
+    mutationFn: (payload: { autoInstall: boolean; keepBtsMonths: number; keepMrAirspaceQuarters: number; diskBudgetBytes: number | null }) =>
+      api.put<{ policy: HistoricalStatus['policy'] }>('/api/v1/historical/policy', payload),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }),
+  })
+  const gigabytes = policy.diskBudgetBytes ? Math.round(policy.diskBudgetBytes / (1024 * 1024 * 1024)) : 0
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const gb = Number(data.get('diskBudgetGb') ?? 0)
+    save.mutate({
+      autoInstall: data.get('autoInstall') === 'on',
+      keepBtsMonths: Number(data.get('keepBtsMonths') ?? 0),
+      keepMrAirspaceQuarters: Number(data.get('keepMrAirspaceQuarters') ?? 0),
+      diskBudgetBytes: gb > 0 ? gb * 1024 * 1024 * 1024 : null,
+    })
+  }
+
+  return (
+    <form className="data-panel" onSubmit={submit}>
+      <h2 className="data-panel__title">Download policy</h2>
+      <p className="form-note">The worker applies policy changes within about 30 seconds. Pruning only removes cached archives; it never touches flights in your logbook.</p>
+      <label className="check-row">
+        <input type="checkbox" name="autoInstall" defaultChecked={policy.autoInstall} />
+        Automatically download new datasets inside the keep window
+      </label>
+      <div className="manual-flight-fields">
+        <div className="field">
+          <label htmlFor="keep-bts">Keep BTS months</label>
+          <input id="keep-bts" className="input" type="number" name="keepBtsMonths" min={0} max={120} defaultValue={policy.keepBtsMonths} />
+          <small className="form-note">0 keeps every installed month.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="keep-quarters">Keep MrAirspace quarters</label>
+          <input id="keep-quarters" className="input" type="number" name="keepMrAirspaceQuarters" min={0} max={40} defaultValue={policy.keepMrAirspaceQuarters} />
+          <small className="form-note">0 keeps every installed quarter.</small>
+        </div>
+        <div className="field">
+          <label htmlFor="disk-budget">Disk budget (GB)</label>
+          <input id="disk-budget" className="input" type="number" name="diskBudgetGb" min={0} max={4096} step={1} defaultValue={gigabytes} />
+          <small className="form-note">0 disables the soft budget. Free disk space is still checked.</small>
+        </div>
+      </div>
+      {save.isError && <p role="alert" className="form-error">Could not save the policy: {(save.error as Error).message}</p>}
+      {save.isSuccess && <p role="status" className="form-note">Policy saved. The worker will apply it shortly.</p>}
+      <button className="btn-outline" type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save policy'}</button>
+    </form>
   )
 }
 

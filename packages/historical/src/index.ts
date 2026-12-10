@@ -1,4 +1,7 @@
 export * from './catalog.js'
 export * from './coverage.js'
+export * from './discovery.js'
 export * from './installer.js'
+export * from './policy.js'
+export * from './retention.js'
 export * from './sync.js'

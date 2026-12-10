@@ -85,6 +85,13 @@
       "when": 1796941314080,
       "tag": "0011_graceful_vengeance",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796942182899,
+      "tag": "0012_far_toad",
+      "breakpoints": true
     }
   ]
 }

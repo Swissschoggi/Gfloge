@@ -310,6 +310,22 @@ test('historical management is admin-only, search stays available to users', { s
   assert.ok(status.summary.available >= 1, 'seeded catalog must be visible')
   assert.ok(Array.isArray(status.summary.coverage))
 
+  const policy = await app.inject({
+    method: 'PUT',
+    url: '/api/v1/historical/policy',
+    headers: { cookie: admin },
+    payload: { autoInstall: false, keepBtsMonths: 6, keepMrAirspaceQuarters: 2, diskBudgetBytes: 25 * 1024 * 1024 * 1024 },
+  })
+  assert.equal(policy.statusCode, 200)
+  assert.equal((policy.json() as { policy: { keepBtsMonths: number } }).policy.keepBtsMonths, 6)
+  const deniedPolicy = await app.inject({
+    method: 'PUT',
+    url: '/api/v1/historical/policy',
+    headers: { cookie: user },
+    payload: { autoInstall: true, keepBtsMonths: 1, keepMrAirspaceQuarters: 1, diskBudgetBytes: null },
+  })
+  assert.equal(deniedPolicy.statusCode, 403)
+
   const search = await app.inject({
     method: 'POST',
     url: '/api/v1/historical/search',

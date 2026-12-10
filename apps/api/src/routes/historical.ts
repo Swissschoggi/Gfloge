@@ -4,7 +4,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises"
 import path from 'node:path'
 import { airports, airlines, historicalDatasets, manualFlights, userFlights } from '@gfloge/db'
 import { distanceKm, utcDateKey } from '@gfloge/shared'
-import { claimDataset, dataDir, listDatasets, mergeCoverage, removeDataset, seedCatalog, sourceLabel } from '@gfloge/historical'
+import { claimDataset, dataDir, listDatasets, mergeCoverage, readCatalogState, readHistoricalPolicy, removeDataset, seedCatalog, sourceLabel, syncCatalog, writeHistoricalPolicy, type HistoricalPolicy } from '@gfloge/historical'
 import { searchHistorical } from '../historical/query.js'
 
 export function registerHistoricalRoutes(app: FastifyInstance): void {
@@ -39,17 +39,43 @@ export function registerHistoricalRoutes(app: FastifyInstance): void {
       summary: {
         installed: installed.length,
         available: count('available'),
+        expected: count('expected'),
         queued: count('queued'),
         downloading: count('downloading'),
         verifying: count('verifying'),
         failed: count('failed'),
+        blocked: count('blocked'),
         missing: count('missing'),
         stalled: datasets.filter((dataset) => (dataset.status === 'downloading' || dataset.status === 'verifying') && (dataset.heartbeatAt ?? dataset.updatedAt) < stalledBefore).length,
         totalBytes,
         coverage: coverage.map((entry) => ({ ...entry, label: sourceLabel(entry.source) })),
       },
+      policy: await readHistoricalPolicy(db),
+      catalog: await readCatalogState(db),
       datasets,
     }
+  })
+
+  app.put('/api/v1/historical/policy', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    const body = (req.body ?? {}) as Partial<HistoricalPolicy>
+    if (typeof body.autoInstall !== 'boolean'
+      || !Number.isFinite(Number(body.keepBtsMonths))
+      || !Number.isFinite(Number(body.keepMrAirspaceQuarters))
+      || (body.diskBudgetBytes !== null && !Number.isFinite(Number(body.diskBudgetBytes)))) {
+      return reply.code(400).send({ error: { code: 'validation', message: 'Provide autoInstall, keepBtsMonths, keepMrAirspaceQuarters and diskBudgetBytes (or null).' } })
+    }
+    return { policy: await writeHistoricalPolicy(db, {
+      autoInstall: body.autoInstall,
+      keepBtsMonths: Number(body.keepBtsMonths),
+      keepMrAirspaceQuarters: Number(body.keepMrAirspaceQuarters),
+      diskBudgetBytes: body.diskBudgetBytes === null ? null : Number(body.diskBudgetBytes),
+    }) }
+  })
+
+  app.post('/api/v1/historical/catalog/check', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    return { catalog: await syncCatalog(db, { force: true }) }
   })
 
   app.post('/api/v1/historical/datasets/:id/download', async (req, reply) => {

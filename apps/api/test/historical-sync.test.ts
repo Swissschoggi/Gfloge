@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { historicalDatasets } from '@gfloge/db'
-import { runHistoricalSyncOnce } from '@gfloge/historical'
+import { runHistoricalSyncOnce, type HistoricalPolicy } from '@gfloge/historical'
 import { buildServer } from '../src/app.js'
 
 const hasDb = !!process.env.DATABASE_URL
@@ -39,7 +39,10 @@ test('historical sync resumes a partial download and verifies the result', { ski
     res.end(content)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(async () => { await new Promise<void>((resolve) => server.close(() => resolve())) })
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
   const address = server.address()
   const port = typeof address === 'object' && address ? address.port : 0
 
@@ -112,4 +115,37 @@ test('historical sync marks a missing installed file so it is no longer queried'
   const after = (await app.db.select().from(historicalDatasets).where(eq(historicalDatasets.id, row.id)).limit(1))[0]
   assert.equal(after?.status, 'missing')
   assert.match(after?.error ?? '', /missing/i)
+})
+
+test('historical sync blocks a download that exceeds the disk policy', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  const directory = await mkdtemp(path.join(tmpdir(), 'gfloge-historical-'))
+  t.after(async () => { await rm(directory, { recursive: true, force: true }) })
+
+  const datasetKey = `blocked-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const [row] = await app.db.insert(historicalDatasets).values({
+    source: 'test',
+    datasetKey,
+    title: 'Blocked dataset test',
+    releaseTag: datasetKey,
+    assetName: `${datasetKey}.bin`,
+    downloadUrl: 'http://127.0.0.1:9/not-used',
+    sizeBytes: 1536 * 1024 * 1024,
+    dateStart: '2026-01-01',
+    dateEnd: '2026-01-31',
+    license: 'test',
+    attribution: 'test',
+    status: 'queued',
+  }).returning({ id: historicalDatasets.id })
+  t.after(async () => {
+    await app.db.delete(historicalDatasets).where(eq(historicalDatasets.id, row.id))
+    await app.close()
+  })
+
+  const policy: HistoricalPolicy = { autoInstall: false, keepBtsMonths: 12, keepMrAirspaceQuarters: 4, diskBudgetBytes: 512 * 1024 * 1024 }
+  const result = await runHistoricalSyncOnce(app.db, directory, new Date(), policy)
+  assert.equal(result.blocked, 1)
+  const after = (await app.db.select().from(historicalDatasets).where(eq(historicalDatasets.id, row.id)).limit(1))[0]
+  assert.equal(after?.status, 'blocked')
+  assert.match(after?.error ?? '', /budget|disk/i)
 })

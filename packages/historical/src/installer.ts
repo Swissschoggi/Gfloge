@@ -15,6 +15,7 @@ export async function claimDataset(db: Db, id: string): Promise<{ ok: true; row:
   const [row] = await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1)
   if (!row) return { ok: false, status: 'missing', message: 'No dataset with that id.' }
   if (row.status === 'installed') return { ok: false, status: 'installed', message: 'Already installed.' }
+  if (row.status === 'expected') return { ok: false, status: 'expected', message: 'This dataset has not been released yet.' }
   if (row.status === 'downloading' || row.status === 'verifying' || row.status === 'queued') {
     return { ok: false, status: row.status, message: 'Download already in progress.' }
   }
@@ -261,13 +262,13 @@ export function convertCsvToParquet(csvPath: string, parquetPath: string): Promi
   })
 }
 
-export async function removeDataset(db: Db, id: string): Promise<void> {
+export async function removeDataset(db: Db, id: string, dataDirectory?: string): Promise<void> {
   const [row] = await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1)
   if (!row) throw new Error('Dataset not found')
   const fs = await import('node:fs/promises')
   const pathMod = await import('node:path')
   const { dataDir } = await import('./catalog.js')
-  const directory = dataDir()
+  const directory = dataDirectory ?? dataDir()
   const finalPath = row.localPath ?? pathMod.join(directory, 'historical', row.assetName)
   await fs.unlink(finalPath).catch(() => undefined)
   await fs.unlink(`${finalPath}.part`).catch(() => undefined)

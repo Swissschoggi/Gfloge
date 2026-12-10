@@ -1,0 +1,2 @@
+ALTER TABLE "historical_datasets" ADD COLUMN "last_checked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "historical_datasets" ADD COLUMN "next_expected_at" timestamp with time zone;
