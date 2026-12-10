@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { FlightRead, StatsPayload, UserFlightItem } from '@gfloge/shared'
+import { CABIN_CLASSES, type Cabin, type FlightRead, type StatsPayload, type UserFlightItem } from '@gfloge/shared'
 import { api } from '../api/client'
 import { formatDistance, formatDuration, formatLocal } from '../format'
 import { RouteSchematic } from '../components/RouteSchematic'
@@ -15,6 +15,8 @@ export function LogbookPage() {
   const [showMoreStats, setShowMoreStats] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<UserFlightItem | null>(null)
   const deleteDialog = useRef<HTMLDialogElement>(null)
+  const [pendingEdit, setPendingEdit] = useState<UserFlightItem | null>(null)
+  const editDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { localStorage.setItem('gfloge-logbook-view', view) }, [view])
   const queryClient = useQueryClient()
   // Keep the search input controlled by local state; syncing from the URL on
@@ -36,10 +38,26 @@ export function LogbookPage() {
     },
   })
 
+  const update = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => api.patch(`/api/v1/user-flights/${id}`, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['logbook'] })
+      void queryClient.invalidateQueries({ queryKey: ['stats'] })
+      void queryClient.invalidateQueries({ queryKey: ['board'] })
+      editDialog.current?.close()
+    },
+  })
+
   function requestDelete(item: UserFlightItem) {
     remove.reset()
     setPendingDelete(item)
     deleteDialog.current?.showModal()
+  }
+
+  function requestEdit(item: UserFlightItem) {
+    update.reset()
+    setPendingEdit(item)
+    editDialog.current?.showModal()
   }
 
   if (logbook.isPending) {
@@ -135,26 +153,45 @@ export function LogbookPage() {
         </>
       ) : view === 'table' ? (
         <>
-          {data.planned.length > 0 && <Group title="Planned" count={data.planned.length} items={data.planned} onDelete={requestDelete} deleting={remove.isPending} planned />}
-          {data.flown.length > 0 && <Group title="Flown" count={data.flown.length} items={data.flown} onDelete={requestDelete} deleting={remove.isPending} />}
-          {data.manual.length > 0 && <Group title="Self-entered" count={data.manual.length} items={data.manual} onDelete={requestDelete} deleting={remove.isPending} />}
+          {data.planned.length > 0 && <Group title="Planned" count={data.planned.length} items={data.planned} onEdit={requestEdit} onDelete={requestDelete} deleting={remove.isPending} planned />}
+          {data.flown.length > 0 && <Group title="Flown" count={data.flown.length} items={data.flown} onEdit={requestEdit} onDelete={requestDelete} deleting={remove.isPending} />}
+          {data.manual.length > 0 && <Group title="Self-entered" count={data.manual.length} items={data.manual} onEdit={requestEdit} onDelete={requestDelete} deleting={remove.isPending} />}
         </>
       ) : (
         <div className="logbook-cards">
           {[...data.planned, ...data.flown, ...data.manual]
             .sort((a, b) => b.flight.scheduledDeparture.localeCompare(a.flight.scheduledDeparture))
             .map((it) => (
-              <Link key={it.id} to={`/flight/${it.flight.id}`} className="logbook-card">
+              <article key={it.id} className="logbook-card">
+                <Link to={`/flight/${it.flight.id}`} className="logbook-card__link">
+                  <span className="sr-only">Open {it.flight.flightCode}</span>
+                </Link>
                 <span className="logbook-card__date">{flightDate(it.flight)}</span>
                 <span className="logbook-card__code">{it.flight.flightCode}</span>
                 <span className="logbook-card__route">{it.flight.departure.iata ?? it.flight.departure.icao} → {it.flight.arrival.iata ?? it.flight.arrival.icao}</span>
                 <span className="logbook-card__meta">{it.flight.airline?.name ?? ''} · {it.flight.aircraft?.icaoType ?? ''}</span>
-              </Link>
+                <button type="button" className="logbook-card__edit" onClick={() => requestEdit(it)} aria-label={`Edit ${it.flight.flightCode}`}>
+                  Edit
+                </button>
+              </article>
             ))}
         </div>
       )}
 
       {remove.isError && <p className="form-error" role="alert">Could not remove the flight. It is still in your logbook; select Remove again to retry.</p>}
+      <dialog ref={editDialog} className="confirm-dialog log-edit-dialog" aria-labelledby="edit-flight-title" onClose={() => setPendingEdit(null)}>
+        <h2 id="edit-flight-title">Edit {pendingEdit?.flight.flightCode ?? 'flight'}</h2>
+        {pendingEdit && (
+          <LogEntryForm
+            key={pendingEdit.id}
+            item={pendingEdit}
+            saving={update.isPending}
+            error={update.isError ? (update.error as Error).message : null}
+            onSave={(payload) => update.mutate({ id: pendingEdit.id, payload })}
+            onCancel={() => editDialog.current?.close()}
+          />
+        )}
+      </dialog>
       <dialog ref={deleteDialog} className="confirm-dialog" aria-labelledby="delete-flight-title" onClose={() => setPendingDelete(null)}>
         <h2 id="delete-flight-title">Remove {pendingDelete?.flight.flightCode ?? 'this flight'} from your logbook?</h2>
         <p>This removes your personal seat, cabin, rating and note. The shared flight record remains available.</p>
@@ -204,6 +241,7 @@ function Group({
   count,
   items,
   planned,
+  onEdit,
   onDelete,
   deleting,
 }: {
@@ -211,6 +249,7 @@ function Group({
   count: number
   items: UserFlightItem[]
   planned?: boolean
+  onEdit: (item: UserFlightItem) => void
   onDelete: (item: UserFlightItem) => void
   deleting: boolean
 }) {
@@ -269,6 +308,9 @@ function Group({
                 </td>
                 <td className="logtable__note" data-label="Note">{it.note ?? ''}</td>
                 <td className="logtable__actions">
+                  <button type="button" className="quietlink" onClick={() => onEdit(it)} aria-label={`Edit ${it.flight.flightCode}`}>
+                    Edit
+                  </button>
                   <button type="button" className="btn-quiet-danger" disabled={deleting} onClick={() => onDelete(it)} aria-label={`Remove ${it.flight.flightCode} from your logbook`}>
                     Remove
                   </button>
@@ -319,5 +361,70 @@ function YearInReview({ items }: { items: UserFlightItem[] }) {
       {topRoute && <p className="form-note">Top route: {topRoute[0]} ({topRoute[1]}×)</p>}
       {topType && <p className="form-note">Top aircraft: {topType[0]} ({topType[1]}×)</p>}
     </section>
+  )
+}
+
+function LogEntryForm({
+  item,
+  saving,
+  error,
+  onSave,
+  onCancel,
+}: {
+  item: UserFlightItem
+  saving: boolean
+  error: string | null
+  onSave: (payload: Record<string, unknown>) => void
+  onCancel: () => void
+}) {
+  const [seat, setSeat] = useState(item.seat ?? '')
+  const [cabin, setCabin] = useState<Cabin>(item.cabin)
+  const [rating, setRating] = useState(item.rating ?? 0)
+  const [note, setNote] = useState(item.note ?? '')
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    onSave({
+      seat: seat.trim() || null,
+      cabin,
+      rating: rating > 0 ? rating : null,
+      note: note.trim() || null,
+    })
+  }
+
+  return (
+    <form className="settings-stack" onSubmit={submit}>
+      <p className="form-note">{item.flight.departure.iata ?? item.flight.departure.icao} → {item.flight.arrival.iata ?? item.flight.arrival.icao} · {flightDate(item.flight)}</p>
+      <div className="field">
+        <label htmlFor="edit-seat">Seat</label>
+        <input id="edit-seat" className="input" maxLength={8} value={seat} onChange={(event) => setSeat(event.target.value)} placeholder="e.g. 12A" />
+      </div>
+      <div className="field">
+        <label htmlFor="edit-cabin">Cabin</label>
+        <select id="edit-cabin" className="select" value={cabin} onChange={(event) => setCabin(event.target.value as Cabin)}>
+          {CABIN_CLASSES.map((value) => (
+            <option key={value} value={value}>{value === 'none' ? 'Not recorded' : value}</option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="edit-rating">Rating</label>
+        <select id="edit-rating" className="select" value={rating} onChange={(event) => setRating(Number(event.target.value))}>
+          <option value={0}>Not rated</option>
+          {[1, 2, 3, 4, 5].map((value) => (
+            <option key={value} value={value}>{value} out of 5</option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="edit-note">Note</label>
+        <textarea id="edit-note" className="textarea" maxLength={4000} value={note} onChange={(event) => setNote(event.target.value)} />
+      </div>
+      {error && <p className="form-error" role="alert">Could not save: {error}</p>}
+      <div className="actions-row" style={{ marginTop: 0 }}>
+        <button className="btn-outline" type="button" onClick={onCancel}>Cancel</button>
+        <button className="btn" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </form>
   )
 }
