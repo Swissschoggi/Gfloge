@@ -47,7 +47,10 @@ export function StatsPage() {
           <h1>Travel record</h1>
           <p>Only flown logbook entries count here. Planned trips stay out of every total.</p>
         </div>
-        <Link className="btn-outline" to="/logbook">Open logbook</Link>
+        <div className="pagehead__actions">
+          <Link className="btn-outline" to={`/stats/${new Date().getFullYear()}`}>Year in review</Link>
+          <Link className="btn-outline" to="/logbook">Open logbook</Link>
+        </div>
       </header>
 
       <section className="stats-hero" aria-label="Travel totals">

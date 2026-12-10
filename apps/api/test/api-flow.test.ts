@@ -335,6 +335,27 @@ test('historical management is admin-only, search stays available to users', { s
   assert.equal(search.statusCode, 200, 'normal users can still search installed historical data')
 })
 
+test('year review: current year and an empty year are both valid', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const cookie = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const currentYear = String(new Date().getUTCFullYear())
+  const current = await app.inject({ method: 'GET', url: `/api/v1/stats/${currentYear}`, headers: { cookie } })
+  assert.equal(current.statusCode, 200, current.body)
+  const review = current.json() as { year: string; flights: number; months: number[]; availableYears: string[] }
+  assert.equal(review.year, currentYear)
+  assert.ok(review.flights > 0, 'demo logbook has flown flights this year')
+  assert.equal(review.months.length, 12)
+  assert.ok(review.availableYears.includes(currentYear))
+
+  const empty = await app.inject({ method: 'GET', url: '/api/v1/stats/1900', headers: { cookie } })
+  assert.equal(empty.statusCode, 200)
+  assert.equal((empty.json() as { flights: number }).flights, 0)
+
+  const invalid = await app.inject({ method: 'GET', url: '/api/v1/stats/not-a-year', headers: { cookie } })
+  assert.equal(invalid.statusCode, 400)
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

@@ -2671,3 +2671,181 @@
 .atlas-controls .atlas-controls__center {
   min-height: 30px;
 }
+/* =========================================================
+   YEAR IN REVIEW — story cards on Deep Indigo
+   ========================================================= */
+.year-review-page {
+  gap: var(--space-m);
+}
+
+.year-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-m);
+}
+
+.year-review-head h1 {
+  font-size: var(--step-6);
+  letter-spacing: -0.04em;
+  line-height: 0.95;
+}
+
+.year-review-head p:last-child {
+  max-width: 42rem;
+  color: var(--ink-2);
+  font-size: var(--step-1);
+}
+
+.year-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.year-review-stack {
+  display: grid;
+  gap: var(--space-m);
+}
+
+.year-story {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: clamp(1.5rem, 4vw, 3rem);
+  border-radius: var(--radius-float);
+  background: var(--color-deep-indigo);
+  color: #fff;
+  box-shadow: var(--shadow-card);
+}
+
+.year-story--empty {
+  justify-items: start;
+  max-width: 52rem;
+}
+
+.year-story__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.year-story__eyebrow,
+.year-story__subhead {
+  color: #b9b2e8;
+  font-size: var(--step--1);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.year-story__save {
+  min-height: 44px;
+  padding: 0 var(--space-s);
+  border-radius: var(--radius-pill);
+  color: #cfc9ee;
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.year-story__save:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.year-story__value {
+  color: #fff;
+  font-size: clamp(3.5rem, 7vw, 4.25rem);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+}
+
+.year-story__title {
+  color: #fff;
+  font-size: var(--step-2);
+  letter-spacing: -0.01em;
+}
+
+.year-story__detail {
+  max-width: 46rem;
+  color: #cfc9ee;
+  font-size: var(--step-1);
+}
+
+.year-story__subhead {
+  margin-top: var(--space-s);
+}
+
+.year-story__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin: var(--space-2xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.year-story__chip {
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  font-size: var(--step--2);
+}
+
+.year-story .btn-outline {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.year-story .btn-outline:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #fff;
+}
+
+.year-months {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-2xs);
+  align-items: end;
+  height: 9rem;
+  margin-top: var(--space-s);
+}
+
+.year-months__col {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: end;
+  gap: 4px;
+  height: 100%;
+}
+
+.year-months__bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: #fff;
+}
+
+.year-months__label {
+  color: #b9b2e8;
+  font-size: 10px;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .year-review-head h1 {
+    font-size: var(--step-5);
+  }
+
+  .year-story__value {
+    font-size: clamp(2.75rem, 13vw, 3.5rem);
+  }
+
+  .year-months__label {
+    font-size: 9px;
+  }
+}

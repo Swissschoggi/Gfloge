@@ -6,6 +6,7 @@ import { LogbookPage } from './pages/LogbookPage'
 import { ImportPage } from './pages/ImportPage'
 import { ExplorePage } from './pages/ExplorePage'
 import { StatsPage } from './pages/StatsPage'
+import { StatsYearPage } from './pages/StatsYearPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AddFlightPage } from './pages/AddFlightPage'
 import { FlightDetailPage } from './pages/FlightDetailPage'
@@ -48,6 +49,7 @@ export function Router() {
         <Route path="trips/:tripId" element={<TripsPage />} />
         <Route path="travel-risk" element={<TravelRiskPage />} />
         <Route path="stats" element={<StatsPage />} />
+        <Route path="stats/:year" element={<StatsYearPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="add" element={<AddFlightPage />} />
         <Route path="flight/:flightId" element={<FlightDetailPage />} />

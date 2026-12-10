@@ -22,6 +22,7 @@ import {
   distanceKm,
   flightSearchSchema,
   localToUtc,
+  computeYearReview,
   manualFlightSchema,
   greatCircleInterp,
   toLocalIso,
@@ -40,6 +41,7 @@ import type {
   RoutePoint,
   StatsPayload,
   UserFlightItem,
+  YearReviewPayload,
 } from '@gfloge/shared'
 import { flightsById, manualFlightsById } from '../flights-read.js'
 import { encryptConfigJson, maskSecret } from '../crypto.js'
@@ -709,6 +711,24 @@ export function registerDomainRoutes(app: FastifyInstance): void {
     const flown = items.filter((it) => it.role === 'logged' && it.loggedState === 'flown')
     const stats: StatsPayload = computeStats(flown)
     return stats
+  })
+
+  app.get('/api/v1/stats/:year', async (req, reply) => {
+    const year = String((req.params as Record<string, string>)['year'])
+    if (!/^\d{4}$/.test(year)) {
+      return reply.code(400).send({ error: { code: 'validation', message: 'Choose a four-digit year.' } })
+    }
+    const userId = requireUser(req).id
+    const items = await buildUserFlightItems(db, userId)
+    const flown = items.filter((it) => it.role === 'logged' && it.loggedState === 'flown')
+    const years = new Set(flown.map((it) => it.flight.scheduledDeparture.slice(0, 4)))
+    years.add(year)
+    years.add(String(new Date().getFullYear()))
+    const payload: YearReviewPayload = {
+      ...computeYearReview(flown.map((it) => it.flight), year),
+      availableYears: [...years].sort((a, b) => b.localeCompare(a)),
+    }
+    return payload
   })
 
   // Full personal-data export. Deliberately scoped to the signed-in account:

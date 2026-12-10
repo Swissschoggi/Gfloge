@@ -37,7 +37,7 @@ test('catalog discovery adds BTS months and MrAirspace releases without a new ap
   assert.ok(result.discovered >= 1)
   assert.deepEqual(result.errors, [])
 
-  const month = (await app.db.select().from(historicalDatasets).where(eq(historicalDatasets.datasetKey, '2026-11')).limit(1))[0]
+  const month = (await app.db.select().from(historicalDatasets).where(eq(historicalDatasets.datasetKey, '2026-10')).limit(1))[0]
   assert.equal(month?.status, 'available')
   assert.equal(month?.sizeBytes, 12345678)
 

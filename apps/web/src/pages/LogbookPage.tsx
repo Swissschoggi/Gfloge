@@ -180,7 +180,7 @@ export function LogbookPage() {
       </header>
 
       {stats.data && <StatRow stats={stats.data} expanded={showMoreStats} onToggle={() => setShowMoreStats((v) => !v)} />}
-      {data && data.flown.length > 0 && <YearInReview items={data.flown} />}
+      {data && data.flown.length > 0 && <YearInReview items={data.flown} year={data.years[0] ?? String(new Date().getFullYear())} />}
 
       <div className="toolbar logbook-toolbar">
         <div className="view-toggle" role="group" aria-label="View">
@@ -505,7 +505,8 @@ const CABIN_LABELS: Record<Cabin, string> = {
   first: 'First',
 }
 
-function YearInReview({ items }: { items: UserFlightItem[] }) {
+function YearInReview({ items, year }: { items: UserFlightItem[]; year: string }) {
+  items = items.filter((item) => item.flight.scheduledDeparture.startsWith(`${year}-`))
   const total = items.length
   const distance = items.reduce((s, it) => s + (it.flight.distanceKm ?? 0), 0)
   const earthCircumference = 40075
@@ -530,7 +531,10 @@ function YearInReview({ items }: { items: UserFlightItem[] }) {
   const topType = [...typeCounts.entries()].sort((a, b) => b[1] - a[1])[0]
   return (
     <section className="data-panel" aria-label="Year in review">
-      <h2 className="data-panel__title">Year in review</h2>
+      <div className="stats-section-heading">
+        <h2 className="data-panel__title" style={{ margin: 0 }}>Year in review</h2>
+        <Link className="quietlink" to={`/stats/${year}`}>Open {year} review</Link>
+      </div>
       <p className="form-note">{total} flights · {formatDistance(distance)} · {timesAround}× around the Earth</p>
       {longest && <p className="form-note">Longest: {longest.item.flight.flightCode} {longest.item.flight.departure.iata}→{longest.item.flight.arrival.iata} ({formatDuration(longest.minutes)})</p>}
       {shortest && <p className="form-note">Shortest: {shortest.item.flight.flightCode} {shortest.item.flight.departure.iata}→{shortest.item.flight.arrival.iata} ({formatDuration(shortest.minutes)})</p>}

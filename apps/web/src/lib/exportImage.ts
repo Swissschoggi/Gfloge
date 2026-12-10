@@ -114,3 +114,67 @@ export function exportTripCardPng(trip: {
 
   downloadDataUrl(canvas.toDataURL('image/png'), `${trip.title.replace(/\s+/g, '-')}.png`)
 }
+
+export function exportYearReviewCardPng(card: {
+  year: string
+  eyebrow: string
+  title: string
+  value: string
+  detail: string
+}) {
+  const scale = 2
+  const width = 1080
+  const height = 1350
+  const canvas = document.createElement('canvas')
+  canvas.width = width * scale
+  canvas.height = height * scale
+  const ctx = canvas.getContext('2d')!
+  ctx.scale(scale, scale)
+  ctx.fillStyle = '#0d0021'
+  ctx.fillRect(0, 0, width, height)
+  ctx.strokeStyle = 'rgba(143,134,214,0.15)'
+  ctx.lineWidth = 1
+  for (let x = 0; x < width; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke() }
+  for (let y = 0; y < height; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke() }
+
+  ctx.fillStyle = '#ffffff'
+  ctx.font = 'bold 34px system-ui'
+  ctx.fillText('Gfloge', 64, 84)
+  ctx.fillStyle = '#b9b2e8'
+  ctx.font = '22px system-ui'
+  ctx.fillText(card.year, width - 64 - ctx.measureText(card.year).width, 84)
+
+  ctx.fillStyle = '#b9b2e8'
+  ctx.font = '600 18px system-ui'
+  ctx.fillText(card.eyebrow.toUpperCase(), 64, 190)
+
+  ctx.fillStyle = '#ffffff'
+  ctx.font = 'bold 96px system-ui'
+  ctx.fillText(card.value, 64, 340)
+
+  ctx.font = 'bold 38px system-ui'
+  ctx.fillText(card.title, 64, 410)
+
+  ctx.fillStyle = '#b9b2e8'
+  ctx.font = '24px system-ui'
+  const words = card.detail.split(' ')
+  let line = ''
+  let y = 470
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word
+    if (ctx.measureText(candidate).width > width - 128 && line) {
+      ctx.fillText(line, 64, y)
+      y += 36
+      line = word
+    } else {
+      line = candidate
+    }
+  }
+  if (line) ctx.fillText(line, 64, y)
+
+  ctx.fillStyle = '#b9b2e8'
+  ctx.font = '16px system-ui'
+  ctx.fillText('Year in review · counts flown logbook entries only', 64, height - 64)
+
+  downloadDataUrl(canvas.toDataURL('image/png'), `gfloge-${card.year}-${card.eyebrow.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`)
+}

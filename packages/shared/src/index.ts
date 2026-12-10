@@ -4,6 +4,7 @@
 import { z } from 'zod'
 
 export * from './geo.js'
+export * from './year-review.js'
 
 /** Provider id stamping every demo dataset record. */
 export const DEMO_PROVIDER_ID = 'demo'
