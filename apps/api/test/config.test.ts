@@ -54,6 +54,12 @@ test('defaults and numeric validation', () => {
   assert.throws(() => loadConfig(env({ GF_SESSION_DAYS: '0' })), /sessionDays/)
 })
 
+test('GF_LISTEN_PORT wins over GF_HTTP_PORT for the container port', () => {
+  // Compose pins the listen port and publishes GF_HTTP_PORT separately.
+  assert.equal(loadConfig(env({ GF_HTTP_PORT: '8090' })).httpPort, 8090)
+  assert.equal(loadConfig(env({ GF_HTTP_PORT: '8090', GF_LISTEN_PORT: '8080' })).httpPort, 8080)
+})
+
 test('database URL composition and precedence', () => {
   const fromParts = loadConfig(env({ GF_DB_HOST: 'db', GF_DB_USER: 'u', GF_DB_PASSWORD: 'p@ss', GF_DB_PORT: '6543', GF_DB_NAME: 'flights' }))
   assert.equal(fromParts.databaseUrl, 'postgres://u:p%40ss@db:6543/flights')

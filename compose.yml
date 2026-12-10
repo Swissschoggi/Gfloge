@@ -20,7 +20,8 @@ services:
     env_file: .env
     environment:
       GF_ROLE: api
-      GF_HTTP_PORT: 8080   # container-internal port; the host port comes from ports
+      # Fixed container port; the published host port is GF_HTTP_PORT in ports.
+      GF_LISTEN_PORT: 8080
       GF_SECRET: ${GF_SECRET:?set GF_SECRET in .env}
       GF_DB_HOST: db
       GF_DB_PORT: 5432
@@ -31,6 +32,8 @@ services:
       db:
         condition: service_healthy
     ports:
+      # Left side is the host port (set GF_HTTP_PORT in Coolify); right side is
+      # the fixed container port that GF_LISTEN_PORT configures.
       - "${GF_HTTP_PORT:-8080}:8080"
     volumes:
       - gfloge-data:/data
@@ -48,7 +51,6 @@ services:
     env_file: .env
     environment:
       GF_ROLE: worker
-      GF_HTTP_PORT: 8080
       GF_SECRET: ${GF_SECRET:?set GF_SECRET in .env}
       GF_DB_HOST: db
       GF_DB_PORT: 5432

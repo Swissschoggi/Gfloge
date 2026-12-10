@@ -79,7 +79,9 @@ export function loadConfig(env = process.env): AppConfig {
   const input = {
     databaseUrl,
     secret: env.GF_SECRET ?? '',
-    httpPort: env.GF_HTTP_PORT,
+    // GF_LISTEN_PORT is the container listen port (compose pins it to 8080);
+    // GF_HTTP_PORT is the published host port and the bare-run fallback.
+    httpPort: env.GF_LISTEN_PORT ?? env.GF_HTTP_PORT,
     host: env.GF_HTTP_HOST,
     seedDemo: envFlag(env.GF_SEED_DEMO, false, 'GF_SEED_DEMO'),
     logLevel: env.GF_LOG_LEVEL,
