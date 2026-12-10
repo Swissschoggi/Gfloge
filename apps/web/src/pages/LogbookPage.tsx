@@ -100,6 +100,18 @@ export function LogbookPage() {
           <a className="btn-outline" href="/api/v1/export/logbook.csv" download>
             Export CSV
           </a>
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={() => {
+              // Print output is a table; switch views first so the sheet is
+              // complete even when the reader is using cards on screen.
+              setView('table')
+              requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
+            }}
+          >
+            Print / PDF
+          </button>
           <Link to="/trips" className="btn-outline">Trips</Link>
           <Link to="/add" className="btn">
             Log or track a flight

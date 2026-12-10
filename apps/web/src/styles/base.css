@@ -307,3 +307,21 @@ table.logtable th:last-child, table.logtable td:last-child { padding-inline-end:
 .log-edit-dialog { width: min(30rem, calc(100vw - 2rem)); }
 .view-toggle { display: flex; gap: var(--space-3xs); }
 @media (max-width: 768px) { .logbook-card { grid-template-columns: 1fr 1fr auto; } .logbook-card__meta { grid-column: 1 / -2; } }
+
+/* ===== Print: the logbook is the artifact ===== */
+@media print {
+  html, body { background: #fff !important; color: #000 !important; }
+  .navwrap, .tabbar, .skip-link, .announce, .toolbar, .pagehead__actions,
+  .view-toggle, .activity-feed, .confirm-dialog, .back-link, .skeleton { display: none !important; }
+  .main, .main__inner, .page { max-width: none; padding: 0; margin: 0; }
+  .logbook-masthead { border: 0; padding-bottom: 6mm; }
+  .eyebrow { display: none; }
+  a { color: #000; text-decoration: none; }
+  .data-panel, .logtable-wrap, .stattile { border: 1px solid #ddd; box-shadow: none; background: #fff; }
+  .logtable-wrap { overflow: visible; }
+  table.logtable { font-size: 9.5pt; }
+  table.logtable th { background: #f2f2f2 !important; color: #000 !important; }
+  table.logtable th:last-child, table.logtable td:last-child { display: none; }
+  tr, .data-panel { break-inside: avoid; }
+  @page { margin: 14mm; }
+}
