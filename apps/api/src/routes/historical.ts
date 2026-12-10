@@ -1,22 +1,59 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { eq, or } from 'drizzle-orm'
 import { mkdir, unlink, writeFile } from "node:fs/promises"
 import path from 'node:path'
 import { airports, airlines, historicalDatasets, manualFlights, userFlights } from '@gfloge/db'
 import { distanceKm, utcDateKey } from '@gfloge/shared'
-import { seedCatalog, listDatasets, dataDir } from '../historical/catalog.js'
-import { claimDataset, installDataset, removeDataset } from '../historical/installer.js'
+import { claimDataset, dataDir, listDatasets, mergeCoverage, removeDataset, seedCatalog, sourceLabel } from '@gfloge/historical'
 import { searchHistorical } from '../historical/query.js'
 
 export function registerHistoricalRoutes(app: FastifyInstance): void {
   const db = app.db
 
-  app.get('/api/v1/historical/datasets', async () => {
+  function requireAdmin(req: FastifyRequest, reply: FastifyReply): boolean {
+    if ((req.user as { role?: string } | undefined)?.role === 'admin') return true
+    void reply.code(403).send({ error: { code: 'forbidden', message: 'Only administrators can manage historical datasets.' } })
+    return false
+  }
+
+  app.get('/api/v1/historical/datasets', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
     await seedCatalog(db)
     return { datasets: await listDatasets(db) }
   })
 
+  app.get('/api/v1/historical/status', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
+    await seedCatalog(db)
+    const datasets = await listDatasets(db)
+    const installed = datasets.filter((dataset) => dataset.status === 'installed')
+    const coverage = mergeCoverage(installed.map((dataset) => ({
+      source: dataset.source,
+      dateStart: dataset.dateStart,
+      dateEnd: dataset.dateEnd,
+    })))
+    const count = (status: string) => datasets.filter((dataset) => dataset.status === status).length
+    const totalBytes = installed.reduce((sum, dataset) => sum + (dataset.diskBytes ?? dataset.sizeBytes ?? 0), 0)
+    const stalledBefore = new Date(Date.now() - 30 * 60 * 1000)
+    return {
+      summary: {
+        installed: installed.length,
+        available: count('available'),
+        queued: count('queued'),
+        downloading: count('downloading'),
+        verifying: count('verifying'),
+        failed: count('failed'),
+        missing: count('missing'),
+        stalled: datasets.filter((dataset) => (dataset.status === 'downloading' || dataset.status === 'verifying') && (dataset.heartbeatAt ?? dataset.updatedAt) < stalledBefore).length,
+        totalBytes,
+        coverage: coverage.map((entry) => ({ ...entry, label: sourceLabel(entry.source) })),
+      },
+      datasets,
+    }
+  })
+
   app.post('/api/v1/historical/datasets/:id/download', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
     const id = String((req.params as Record<string, string>).id)
     const dataset = (await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1))[0]
     if (!dataset) return reply.code(404).send({ error: { code: 'not_found', message: 'No dataset with that id.' } })
@@ -35,11 +72,13 @@ export function registerHistoricalRoutes(app: FastifyInstance): void {
       await db.update(historicalDatasets).set({ status: 'failed', error: `Cannot create storage directory: ${err instanceof Error ? err.message : err}`, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
       return reply.code(500).send({ error: { code: 'storage_unwritable', message: 'The dataset storage directory is not writable. Check GF_HISTORICAL_DATA_DIR and container permissions.' } })
     }
-    void installDataset(db, id, directory).catch((err) => app.log.error({ err }, 'historical download failed'))
-    return reply.code(202).send({ started: true, message: 'Download queued.' })
+    // The worker owns the download loop. This endpoint only claims the row;
+    // the worker picks it up within its next tick and resumes any .part file.
+    return reply.code(202).send({ started: true, message: 'Download queued for the worker.' })
   })
 
   app.get('/api/v1/historical/datasets/:id/status', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
     const id = String((req.params as Record<string, string>).id)
     const dataset = (await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1))[0]
     if (!dataset) return reply.code(404).send({ error: { code: 'not_found', message: 'No dataset with that id.' } })
@@ -47,6 +86,7 @@ export function registerHistoricalRoutes(app: FastifyInstance): void {
   })
 
   app.delete('/api/v1/historical/datasets/:id', async (req, reply) => {
+    if (!requireAdmin(req, reply)) return
     const id = String((req.params as Record<string, string>).id)
     const dataset = (await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1))[0]
     if (!dataset) return reply.code(404).send({ error: { code: 'not_found', message: 'No dataset with that id.' } })

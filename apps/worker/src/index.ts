@@ -7,10 +7,12 @@
 import { runMigrations } from '@gfloge/db/migrate'
 import { createDb, closeDb } from '@gfloge/db'
 import { loadConfig } from '@gfloge/shared/config'
+import { runHistoricalSyncOnce, type HistoricalSyncResult } from '@gfloge/historical'
 import { sql } from 'drizzle-orm'
 
 const WORKER_LOCK = 738_321_002
-const INTERVAL_MS = 15 * 60 * 1000
+const MAINTENANCE_INTERVAL_MS = 15 * 60 * 1000
+const HISTORICAL_INTERVAL_MS = 30 * 1000
 
 export async function runMaintenanceOnce(): Promise<{ sessions: number; positions: number; cache: number; audit: number }> {
   const config = loadConfig()
@@ -43,19 +45,42 @@ export async function runMaintenanceOnce(): Promise<{ sessions: number; position
   }
 }
 
+async function runHistoricalSync(): Promise<HistoricalSyncResult> {
+  const config = loadConfig()
+  const { db } = createDb(config.databaseUrl)
+  try {
+    return await runHistoricalSyncOnce(db)
+  } finally {
+    await closeDb()
+  }
+}
+
 async function main(): Promise<void> {
   const config = loadConfig()
   console.log('[gfloge/worker] migrating database')
   await runMigrations(config.databaseUrl)
-  console.log('[gfloge/worker] maintenance loop starting, interval', INTERVAL_MS / 60_000, 'min')
+  console.log('[gfloge/worker] maintenance loop starting, interval', MAINTENANCE_INTERVAL_MS / 60_000, 'min')
+  console.log('[gfloge/worker] historical sync starting, interval', HISTORICAL_INTERVAL_MS / 1000, 's')
+  let lastMaintenance = 0
   for (;;) {
-    try {
-      const result = await runMaintenanceOnce()
-      console.log('[gfloge/worker] maintenance', JSON.stringify(result))
-    } catch (error) {
-      console.error('[gfloge/worker] maintenance failed:', error instanceof Error ? error.message : error)
+    if (Date.now() - lastMaintenance >= MAINTENANCE_INTERVAL_MS) {
+      try {
+        const result = await runMaintenanceOnce()
+        console.log('[gfloge/worker] maintenance', JSON.stringify(result))
+        lastMaintenance = Date.now()
+      } catch (error) {
+        console.error('[gfloge/worker] maintenance failed:', error instanceof Error ? error.message : error)
+      }
     }
-    await new Promise((r) => setTimeout(r, INTERVAL_MS))
+    try {
+      const sync = await runHistoricalSync()
+      if (sync.resumed || sync.installed || sync.failed || sync.verified || sync.missing) {
+        console.log('[gfloge/worker] historical sync', JSON.stringify(sync))
+      }
+    } catch (error) {
+      console.error('[gfloge/worker] historical sync failed:', error instanceof Error ? error.message : error)
+    }
+    await new Promise((r) => setTimeout(r, HISTORICAL_INTERVAL_MS))
   }
 }
 

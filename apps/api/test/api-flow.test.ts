@@ -289,6 +289,36 @@ test('regression: Travel Risk is not advertised as a schedule source', { skip: !
   assert.equal(travelrisk.capabilities.includes('schedule'), false, 'Travel Risk must not be queried during flight search')
 })
 
+test('historical management is admin-only, search stays available to users', { skip: !hasDb }, async (t) => {
+  const app = await buildServer()
+  t.after(async () => app.close())
+  const user = await loginAs(app, 'marta@gfloge.demo', 'flighty-demo-1')
+  const admin = await loginAs(app, 'admin@gfloge.demo', 'demo-admin-1')
+
+  for (const url of ['/api/v1/historical/datasets', '/api/v1/historical/status']) {
+    const denied = await app.inject({ method: 'GET', url, headers: { cookie: user } })
+    assert.equal(denied.statusCode, 403, `${url} must be admin-only`)
+    const allowed = await app.inject({ method: 'GET', url, headers: { cookie: admin } })
+    assert.equal(allowed.statusCode, 200, `${url} must work for admin`)
+  }
+
+  const status = (await app.inject({ method: 'GET', url: '/api/v1/historical/status', headers: { cookie: admin } })).json() as {
+    summary: { installed: number; available: number; totalBytes: number; coverage: unknown[] }
+    datasets: Array<{ id: string }>
+  }
+  assert.equal(typeof status.summary.installed, 'number')
+  assert.ok(status.summary.available >= 1, 'seeded catalog must be visible')
+  assert.ok(Array.isArray(status.summary.coverage))
+
+  const search = await app.inject({
+    method: 'POST',
+    url: '/api/v1/historical/search',
+    headers: { cookie: user },
+    payload: { flightNumber: 'LH400', date: '2026-12-01' },
+  })
+  assert.equal(search.statusCode, 200, 'normal users can still search installed historical data')
+})
+
 async function loginAs(app: Awaited<ReturnType<typeof buildServer>>, email: string, password: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',

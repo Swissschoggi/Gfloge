@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { eq, inArray, or, sql } from 'drizzle-orm'
 import { historicalDatasets, airlines, airports, refAirlines, refAirports } from '@gfloge/db'
+import { formatCoverage, mergeCoverage, sourceLabel } from '@gfloge/historical'
 import type { Db } from '@gfloge/db'
 import { toLocalIso, localToUtc } from '@gfloge/shared'
 
@@ -105,7 +106,17 @@ export async function searchHistoricalCriteria(db: Db, criteria: HistoricalSearc
   // Dynamic require is intentional here: duckdb is an optional native binding.
   const duckdb = requireDuckdb('duckdb')
   const datasets = await installedDatasets(db, criteria.date)
-  if (datasets.length === 0) return { duckdbAvailable: true, covered: false, candidates: [], note: 'No installed historical dataset covers this departure date. This is not a negative flight search.' }
+  if (datasets.length === 0) {
+    const installed = await db
+      .select({ source: historicalDatasets.source, dateStart: historicalDatasets.dateStart, dateEnd: historicalDatasets.dateEnd })
+      .from(historicalDatasets)
+      .where(eq(historicalDatasets.status, 'installed'))
+    const coverage = mergeCoverage(installed)
+    const note = coverage.length
+      ? `No installed historical dataset covers ${criteria.date}. Installed coverage: ${coverage.map((entry) => `${sourceLabel(entry.source)} ${formatCoverage(entry.ranges)}`).join('; ')}. This is not a negative flight search.`
+      : 'No historical datasets are installed. This is not a negative flight search; install a dataset in Settings or enter the flight manually.'
+    return { duckdbAvailable: true, covered: false, candidates: [], note }
+  }
 
   const start = new Date(`${criteria.date}T00:00:00.000Z`)
   start.setUTCDate(start.getUTCDate() - 1)

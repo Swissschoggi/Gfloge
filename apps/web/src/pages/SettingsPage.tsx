@@ -23,7 +23,7 @@ export function SettingsPage() {
   const requested = params.get('tab') ?? 'profile'
   const me = useMe()
   const isAdmin = me.data?.me?.role === 'admin'
-  const visible = TABS.filter((tab) => ['profile', 'calendar', 'notifications', 'historical', 'reference'].includes(tab.key) || isAdmin)
+  const visible = TABS.filter((tab) => ['profile', 'calendar', 'notifications', 'reference'].includes(tab.key) || isAdmin)
   const active = visible.some((tab) => tab.key === requested) ? requested : 'profile'
   return (
     <div className="page settings-page">
@@ -556,65 +556,143 @@ function AddUserForm() {
 
 // ProviderSettings is now imported from components/ProviderSettings.tsx
 
+type HistoricalDataset = {
+  id: string
+  source: string
+  title: string
+  status: string
+  sizeBytes: number | null
+  diskBytes: number | null
+  dateStart: string
+  dateEnd: string
+  license: string
+  attribution: string
+  progressBytes: number
+  attempts: number
+  error: string | null
+  localPath: string | null
+  installedAt: string | null
+  lastAttemptAt: string | null
+  lastVerifiedAt: string | null
+  heartbeatAt: string | null
+}
+
+type HistoricalStatus = {
+  summary: {
+    installed: number
+    available: number
+    queued: number
+    downloading: number
+    verifying: number
+    failed: number
+    missing: number
+    stalled: number
+    totalBytes: number
+    coverage: Array<{ source: string; label: string; ranges: Array<{ start: string; end: string }> }>
+  }
+  datasets: HistoricalDataset[]
+}
+
+function formatBytes(value: number): string {
+  if (!value) return '0 MB'
+  const mb = value / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
+}
+
 function HistoricalData() {
   const q = useQuery({
-    queryKey: ['historical-datasets'],
-    queryFn: () => api.get<{ datasets: Array<{ id: string; title: string; status: string; sizeBytes: number | null; dateStart: string; dateEnd: string; license: string; attribution: string; progressBytes: number; error: string | null; localPath: string | null }> }>('/api/v1/historical/datasets'),
+    queryKey: ['historical-status'],
+    queryFn: () => api.get<HistoricalStatus>('/api/v1/historical/status'),
     refetchInterval: (query) => {
-      const data = query.state.data as { datasets: Array<{ status: string }> } | undefined
-      const active = data?.datasets.some((d) => d.status === 'downloading' || d.status === 'verifying' || d.status === 'queued')
-      return active ? 1500 : false
+      const data = query.state.data as HistoricalStatus | undefined
+      const active = data?.datasets.some((d) => d.status === 'queued' || d.status === 'downloading' || d.status === 'verifying')
+      return active ? 1500 : 30_000
     },
   })
   const qc = useQueryClient()
-  const install = useMutation({ mutationFn: (id: string) => api.post(`/api/v1/historical/datasets/${id}/download`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-datasets'] }), onError: () => void qc.invalidateQueries({ queryKey: ['historical-datasets'] }) })
-  const remove = useMutation({ mutationFn: (id: string) => api.delete(`/api/v1/historical/datasets/${id}`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-datasets'] }) })
+  const install = useMutation({ mutationFn: (id: string) => api.post(`/api/v1/historical/datasets/${id}/download`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }), onError: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }) })
+  const remove = useMutation({ mutationFn: (id: string) => api.delete(`/api/v1/historical/datasets/${id}`), onSuccess: () => void qc.invalidateQueries({ queryKey: ['historical-status'] }) })
   if (q.isPending) return <div className="data-panel"><p>Loading dataset catalogue…</p></div>
   if (q.isError) return <div role="alert" className="form-error">Catalogue unavailable. {(q.error as Error).message}</div>
+  const summary = q.data.summary
+  const activeCount = summary.queued + summary.downloading + summary.verifying
   return (
     <div className="settings-stack">
       <div className="data-panel">
+        <h2 className="data-panel__title">Historical coverage</h2>
+        <p className="form-note">
+          {summary.installed} installed · {formatBytes(summary.totalBytes)} on disk · {summary.available} available to download
+          {activeCount > 0 ? ` · ${activeCount} in progress` : ''}
+        </p>
+        {summary.coverage.length > 0 ? (
+          <div>
+            {summary.coverage.map((entry) => (
+              <div className="readout-row" key={entry.source}>
+                <span className="readout-row__label">{entry.label}</span>
+                <span className="readout-row__value">
+                  {entry.ranges.map((range) => (range.start === range.end ? range.start : `${range.start} → ${range.end}`)).join(', ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : <p className="form-note">No dataset is installed yet. Flight search will fall back to live sources and manual entry.</p>}
+        {summary.failed > 0 && <p role="alert" className="form-error">{summary.failed} dataset{summary.failed === 1 ? '' : 's'} failed to download. Retry below.</p>}
+        {summary.missing > 0 && <p role="alert" className="form-error">{summary.missing} installed file{summary.missing === 1 ? ' is' : 's are'} missing. Download again below.</p>}
+        {summary.stalled > 0 && <p role="status" className="form-note">{summary.stalled} download{summary.stalled === 1 ? '' : 's'} look stalled; the worker will resume {summary.stalled === 1 ? 'it' : 'them'} automatically.</p>}
+        <p className="form-note">Downloads run in the worker, resume partial files, and are re-verified daily. The application works without any dataset.</p>
+      </div>
+
+      <div className="data-panel">
         <h2 className="data-panel__title">Historical datasets</h2>
-        <p className="form-note">Optional, large datasets stored outside the database. The normal application works without them. Install only the quarters or months you need. US DOT months are public-domain US domestic on-time records; MrAirspace quarters are global ADS-B observations.</p>
+        <p className="form-note">Optional, large datasets stored outside the database. Install only the quarters or months you need. US DOT months are public-domain US domestic on-time records; MrAirspace quarters are global ADS-B observations.</p>
       </div>
       {q.data.datasets.map((dataset) => {
         const progress = dataset.sizeBytes ? Math.min(100, Math.round((dataset.progressBytes / dataset.sizeBytes) * 100)) : null
         const isBusy = dataset.status === 'queued' || dataset.status === 'downloading' || dataset.status === 'verifying'
+        const canDownload = dataset.status === 'available' || dataset.status === 'failed' || dataset.status === 'missing'
         return (
           <div className="data-panel" key={dataset.id}>
             <h3 className="data-panel__title">{dataset.title}</h3>
             <p className="form-note">{dataset.dateStart} to {dataset.dateEnd} · {dataset.sizeBytes ? `${Math.round(dataset.sizeBytes / 1024 / 1024)} MB` : 'size unknown'} · {dataset.license}</p>
             <p className="attribution">{dataset.attribution}</p>
+            {dataset.status === 'queued' && (
+              <p className="form-note" role="status">
+                Queued. The worker starts it shortly.
+                {dataset.lastAttemptAt && Date.now() - new Date(dataset.lastAttemptAt).getTime() > 120_000
+                  ? ' If this stays queued, check that the Gfloge worker container is running.'
+                  : ''}
+              </p>
+            )}
             {dataset.status === 'downloading' && (
               <p className="form-note" role="status">
                 Downloading… {Math.round(dataset.progressBytes / 1024 / 1024)} MB of {dataset.sizeBytes ? Math.round(dataset.sizeBytes / 1024 / 1024) : '?'} MB
                 {progress !== null ? ` (${progress}%)` : ' (progress unavailable)'}
+                {dataset.attempts > 1 ? ` · attempt ${dataset.attempts}` : ''}
               </p>
             )}
-            {dataset.status === 'verifying' && <p className="form-note" role="status">Verifying checksum…</p>}
-            {dataset.status === 'failed' && <p role="alert" className="form-error">Download failed: {dataset.error}</p>}
-            {dataset.status === 'installed' && <p className="form-note" role="status">Installed at {dataset.localPath}</p>}
+            {dataset.status === 'verifying' && <p className="form-note" role="status">Verifying and installing…</p>}
+            {dataset.status === 'failed' && <p role="alert" className="form-error">Download failed{dataset.attempts > 1 ? ` after ${dataset.attempts} attempts` : ''}: {dataset.error}</p>}
+            {dataset.status === 'missing' && <p role="alert" className="form-error">{dataset.error ?? 'The installed file is missing.'}</p>}
+            {dataset.status === 'installed' && (
+              <p className="form-note" role="status">
+                Installed{dataset.diskBytes ? ` · ${formatBytes(dataset.diskBytes)}` : ''}
+                {dataset.lastVerifiedAt ? ` · verified ${new Date(dataset.lastVerifiedAt).toLocaleDateString()}` : ' · waiting for verification'}
+              </p>
+            )}
             {isBusy && (
               <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined} aria-label="Dataset download progress">
                 <span style={{ width: progress !== null ? `${progress}%` : '30%' }} className={progress === null ? 'progress-bar__indeterminate' : undefined} />
               </div>
             )}
             <div className="actions-row">
-              {dataset.status !== 'installed' && dataset.status !== 'downloading' && dataset.status !== 'verifying' && dataset.status !== 'queued' && (
-                <button className="btn" type="button" onClick={() => install.mutate(dataset.id)} disabled={install.isPending}>
-                  {install.isPending ? 'Starting download…' : 'Download and install'}
+              {canDownload && (
+                <button className="btn-outline" type="button" onClick={() => install.mutate(dataset.id)} disabled={install.isPending}>
+                  {install.isPending ? 'Queueing…' : dataset.status === 'missing' ? 'Download again' : dataset.status === 'failed' ? 'Retry download' : 'Download and install'}
                 </button>
               )}
-              {isBusy && (
-                <button className="btn" type="button" disabled>
-                  {dataset.status === 'queued' ? 'Starting download…' : dataset.status === 'verifying' ? 'Verifying…' : 'Downloading…'}
-                </button>
-              )}
-              {dataset.status === 'installed' && (
-                <button className="btn-danger" type="button" onClick={() => remove.mutate(dataset.id)} disabled={remove.isPending}>Remove dataset</button>
-              )}
-              {dataset.status === 'failed' && (
-                <button className="btn" type="button" onClick={() => install.mutate(dataset.id)} disabled={install.isPending}>Retry download</button>
+              {isBusy && <button className="btn-outline" type="button" disabled>{dataset.status === 'queued' ? 'Queued…' : dataset.status === 'verifying' ? 'Verifying…' : 'Downloading…'}</button>}
+              {(dataset.status === 'installed' || dataset.status === 'missing') && (
+                <button className="btn-outline btn-outline--danger" type="button" onClick={() => remove.mutate(dataset.id)} disabled={remove.isPending}>Remove dataset</button>
               )}
             </div>
           </div>

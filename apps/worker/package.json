@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@gfloge/db": "0.1.0",
+    "@gfloge/historical": "0.1.0",
     "@gfloge/shared": "0.1.0",
     "tsx": "^4.19.2"
   }

@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { convertCsvToParquet } from '../src/historical/installer.js'
+import { convertCsvToParquet } from '@gfloge/historical'
 import { flightNumberSuffix, queryBtsCriteria } from '../src/historical/query.js'
 
 const requireModule = createRequire(import.meta.url)

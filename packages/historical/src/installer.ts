@@ -21,7 +21,15 @@ export async function claimDataset(db: Db, id: string): Promise<{ ok: true; row:
   // Atomic claim: only one request can move available/failed -> queued.
   const updated = await db
     .update(historicalDatasets)
-    .set({ status: 'queued', progressBytes: 0, error: null, updatedAt: new Date() })
+    .set({
+      status: 'queued',
+      progressBytes: 0,
+      error: null,
+      attempts: row.attempts + 1,
+      lastAttemptAt: new Date(),
+      heartbeatAt: new Date(),
+      updatedAt: new Date(),
+    })
     .where(eq(historicalDatasets.id, id))
     .returning()
   if (!updated.length) return { ok: false, status: 'busy', message: 'Download could not be claimed.' }
@@ -31,6 +39,9 @@ export async function claimDataset(db: Db, id: string): Promise<{ ok: true; row:
 export async function installDataset(db: Db, id: string, dataDirectory: string): Promise<void> {
   const [row] = await db.select().from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1)
   if (!row) throw new Error('Dataset not found')
+  if (row.status !== 'queued' && row.status !== 'downloading' && row.status !== 'verifying') {
+    throw new Error(`Dataset is ${row.status}; it is not queued for download.`)
+  }
   const targetDir = path.join(dataDirectory, 'historical')
   // Fail early and visibly if the storage directory is not writable; the route
   // maps this to an HTTP 500 instead of a silent 200.
@@ -41,9 +52,16 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
   await fs.unlink(probe)
   const finalPath = path.join(targetDir, row.assetName)
   const tempPath = `${finalPath}.part`
-  const startOffset = await stat(tempPath).then((s) => s.size).catch(() => 0)
+  let startOffset = await stat(tempPath).then((s) => s.size).catch(() => 0)
 
-  await db.update(historicalDatasets).set({ status: 'downloading', progressBytes: startOffset, error: null, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  await db.update(historicalDatasets).set({
+    status: 'downloading',
+    progressBytes: startOffset,
+    error: null,
+    heartbeatAt: new Date(),
+    lastAttemptAt: new Date(),
+    updatedAt: new Date(),
+  }).where(eq(historicalDatasets.id, id))
 
   let downloaded = startOffset
   try {
@@ -53,6 +71,12 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
     if (!response.ok && response.status !== 206) throw new Error(`Download failed with HTTP ${response.status}`)
     if (!response.body) throw new Error('Empty response body')
 
+    // A server that ignores Range must restart the file rather than appending
+    // a full response to an existing partial file.
+    if (startOffset > 0 && response.status !== 206) {
+      startOffset = 0
+      downloaded = 0
+    }
     const stream = createWriteStream(tempPath, { flags: startOffset > 0 ? 'a' : 'w' })
     const reader = response.body.getReader()
     while (true) {
@@ -69,7 +93,11 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
         if (current[0]?.status !== 'downloading') {
           throw new Error('Download cancelled.')
         }
-        await db.update(historicalDatasets).set({ progressBytes: downloaded, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+        await db.update(historicalDatasets).set({
+          progressBytes: downloaded,
+          heartbeatAt: new Date(),
+          updatedAt: new Date(),
+        }).where(eq(historicalDatasets.id, id))
       }
     }
     await new Promise<void>((resolve, reject) => stream.end((err?: Error | null) => (err ? reject(err) : resolve())))
@@ -82,20 +110,35 @@ export async function installDataset(db: Db, id: string, dataDirectory: string):
     const current = await db.select({ status: historicalDatasets.status }).from(historicalDatasets).where(eq(historicalDatasets.id, id)).limit(1)
     // If the dataset was removed while downloading, do not clobber its state.
     if (current[0]?.status !== 'available') {
-      await db.update(historicalDatasets).set({ status: 'failed', error: error instanceof Error ? error.message : 'Download failed', updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+      await db.update(historicalDatasets).set({
+        status: 'failed',
+        error: error instanceof Error ? error.message : 'Download failed',
+        heartbeatAt: null,
+        updatedAt: new Date(),
+      }).where(eq(historicalDatasets.id, id))
     }
-    const fs = await import('node:fs/promises')
-    await fs.unlink(tempPath).catch(() => undefined)
+    // Keep the .part file so the next attempt can resume with Range. Size or
+    // checksum failures are already cleaned up by verifyDownloaded().
     throw error
   }
 }
 
 async function verifyAndInstall(db: Db, id: string, tempPath: string, finalPath: string, expectedSha: string | null, expectedSize: number | undefined): Promise<void> {
-  await db.update(historicalDatasets).set({ status: 'verifying', updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  await db.update(historicalDatasets).set({ status: 'verifying', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
   const size = await verifyDownloaded(tempPath, expectedSha, expectedSize)
   const fs = await import('node:fs/promises')
   await fs.rename(tempPath, finalPath)
-  await db.update(historicalDatasets).set({ status: 'installed', localPath: finalPath, installedAt: new Date(), progressBytes: size, error: null, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  await db.update(historicalDatasets).set({
+    status: 'installed',
+    localPath: finalPath,
+    installedAt: new Date(),
+    lastVerifiedAt: new Date(),
+    progressBytes: size,
+    diskBytes: size,
+    error: null,
+    heartbeatAt: null,
+    updatedAt: new Date(),
+  }).where(eq(historicalDatasets.id, id))
 }
 
 async function verifyDownloaded(tempPath: string, expectedSha: string | null, expectedSize: number | undefined): Promise<number> {
@@ -125,7 +168,7 @@ async function verifyDownloaded(tempPath: string, expectedSha: string | null, ex
 async function installBtsArchive(db: Db, id: string, zipPath: string, finalPath: string, row: DatasetRow): Promise<void> {
   const csvPath = `${finalPath}.csv.part`
   const parquetPath = `${finalPath}.parquet.part`
-  await db.update(historicalDatasets).set({ status: 'verifying', updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  await db.update(historicalDatasets).set({ status: 'verifying', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
   try {
     await verifyDownloaded(zipPath, row.sha256, row.sizeBytes ?? undefined)
     await extractFirstCsv(zipPath, csvPath)
@@ -138,8 +181,11 @@ async function installBtsArchive(db: Db, id: string, zipPath: string, finalPath:
       status: 'installed',
       localPath: finalPath,
       installedAt: new Date(),
+      lastVerifiedAt: new Date(),
       progressBytes: info.size,
+      diskBytes: info.size,
       error: null,
+      heartbeatAt: null,
       updatedAt: new Date(),
     }).where(eq(historicalDatasets.id, id))
   } catch (error) {
@@ -225,5 +271,14 @@ export async function removeDataset(db: Db, id: string): Promise<void> {
   const finalPath = row.localPath ?? pathMod.join(directory, 'historical', row.assetName)
   await fs.unlink(finalPath).catch(() => undefined)
   await fs.unlink(`${finalPath}.part`).catch(() => undefined)
-  await db.update(historicalDatasets).set({ status: 'available', localPath: null, installedAt: null, progressBytes: 0, error: null, updatedAt: new Date() }).where(eq(historicalDatasets.id, id))
+  await db.update(historicalDatasets).set({
+    status: 'available',
+    localPath: null,
+    installedAt: null,
+    progressBytes: 0,
+    diskBytes: null,
+    error: null,
+    heartbeatAt: null,
+    updatedAt: new Date(),
+  }).where(eq(historicalDatasets.id, id))
 }
