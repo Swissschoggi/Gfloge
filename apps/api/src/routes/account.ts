@@ -133,6 +133,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
     const status = (await app.providers.statusSnapshot()).find((provider) => provider.id === providerId)
     if (!status) return reply.code(404).send({ ok: false, status: 'unknown_provider', message: 'No provider adapter exists for this identifier.' })
     if (providerId === 'demo') return { ok: true, status: 'ready', message: 'Demo dataset is bundled and ready.' }
+    if (providerId === 'ryanair') return { ok: true, status: 'ready', message: 'Ryanair’s public timetable needs no credentials.' }
     if (providerId === 'travelrisk') {
       const credentials = await app.providers.credentials(providerId)
       const { testTravelRiskConnection } = await import('../providers/travelrisk.js')

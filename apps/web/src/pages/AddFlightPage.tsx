@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse, HealthPayload } from '@gfloge/shared'
 import { api } from '../api/client'
@@ -312,6 +312,10 @@ export function AddFlightPage() {
               ) : (
                 <div className="flight-search-empty">
                   <p className="form-note">No verified or observed flight matched. If the flight was real, it may be outside the configured providers’ coverage.</p>
+                  <p className="form-note">
+                    Free sources: Ryanair’s public timetable covers its own routes on upcoming dates. For older flights, install a free historical dataset in{' '}
+                    <Link to="/settings?tab=historical">Settings → Historical data</Link>.
+                  </p>
                   <button type="button" className="btn-outline" onClick={openManual}>Enter this flight manually</button>
                 </div>
               )}

@@ -7,6 +7,7 @@ const PROVIDER_DESCRIPTIONS: Record<string, { description: string; signupUrl: st
   demo: { description: 'Bundled sample flights and positions for demos and testing.', signupUrl: '', terms: 'Bundled with Gfloge' },
   travelrisk: { description: 'Flight schedules, airport/airline/aircraft data, and travel risk intelligence. Single API key for all capabilities.', signupUrl: 'https://travelriskapi.com', terms: 'Free tier available; paid plans for higher limits' },
   airlabs: { description: 'Near-term schedules, realtime flights, flight info and delays. Only covers ~10 hours ahead on the free plan.', signupUrl: 'https://airlabs.co/signup', terms: 'Free plan available; paid plans for higher limits' },
+  ryanair: { description: 'Ryanair’s public timetable for its own routes on upcoming dates. No API key required.', signupUrl: 'https://www.ryanair.com', terms: 'Free public timetable; Ryanair network and future dates only' },
   'adsb.lol': { description: 'Live ADS-B positions via community aggregator.', signupUrl: 'https://adsb.lol', terms: 'Free, ODbL license' },
   opensky: { description: 'ADS-B state vectors and historical flight batches.', signupUrl: 'https://opensky-network.org', terms: 'Free account with OAuth2 credentials' },
   adsbdb: { description: 'Aircraft enrichment by registration or Mode-S hex.', signupUrl: 'https://www.adsbdb.com', terms: 'Free, no key required' },
@@ -98,6 +99,7 @@ export function ProviderSettings() {
       {providers.data?.providers.map((provider) => {
         const info = PROVIDER_DESCRIPTIONS[provider.id] ?? { description: '', signupUrl: '', terms: '' }
         const implemented = provider.implemented ?? false
+        const keyless = provider.id === 'ryanair'
         const result = testResults[provider.id]
         return (
           <div className="data-panel provider-card" key={provider.id}>
@@ -115,13 +117,13 @@ export function ProviderSettings() {
             </div>
 
             <div className="provider-status-line">
-              <span className={provider.configured ? 'provider-status--configured' : 'provider-status--missing'}>
-                {provider.configured ? `Configured (${provider.credentialHint})` : 'No credentials'}
+              <span className={keyless || provider.configured ? 'provider-status--configured' : 'provider-status--missing'}>
+                {keyless ? 'No key needed' : provider.configured ? `Configured (${provider.credentialHint})` : 'No credentials'}
               </span>
               {provider.usedFor.length > 0 && <span className="form-note">Used for: {provider.usedFor.join(', ')}</span>}
             </div>
 
-            {implemented && (
+            {implemented && !keyless && (
               <div className="provider-credential">
                 <div className="field">
                   <label htmlFor={`secret-${provider.id}`}>API key</label>

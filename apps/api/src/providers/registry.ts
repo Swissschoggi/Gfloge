@@ -13,12 +13,16 @@ export const KNOWN_PROVIDERS = [
   { id: 'demo', displayName: 'Gfloge Demo Data', capabilities: ['schedule', 'livePositions', 'airframeInfo'], attribution: 'Demo data bundled with Gfloge', implemented: true },
   { id: 'travelrisk', displayName: 'Travel Risk API', capabilities: ['schedule', 'flight_lookup', 'flight_status', 'airport_data', 'airline_data', 'aircraft_data', 'airline_safety', 'travel_risk', 'travel_advisories', 'travel_alerts'], attribution: 'Travel Risk API aviation and risk data', implemented: true },
   { id: 'airlabs', displayName: 'AirLabs', capabilities: ['schedule'], attribution: 'AirLabs schedule data', implemented: true },
+  { id: 'ryanair', displayName: 'Ryanair timetable', capabilities: ['schedule'], attribution: 'Ryanair public timetable · ryanair.com', implemented: true },
   { id: 'adsb.lol', displayName: 'adsb.lol', capabilities: ['livePositions'], attribution: 'ODbL data via adsb.lol', implemented: true },
   { id: 'opensky', displayName: 'OpenSky Network', capabilities: ['livePositions', 'historical'], attribution: 'OpenSky Network data', implemented: false },
   { id: 'adsbdb', displayName: 'adsbdb', capabilities: ['airframeInfo'], attribution: 'adsbdb aircraft data (PlaneBase)', implemented: false },
   { id: 'aerodatabox', displayName: 'AeroDataBox', capabilities: ['schedule', 'livePositions', 'historical'], attribution: 'AeroDataBox data', implemented: false },
   { id: 'serpapi', displayName: 'SerpApi (Google Flights)', capabilities: ['flight_discovery', 'flight_prices'], attribution: 'Google Flights data via SerpApi', implemented: true },
 ] as const
+
+/** Providers that need no credentials and can be used immediately. */
+export const KEYLESS_PROVIDERS = new Set<string>(['ryanair'])
 
 export type ResolvedProviderStatus = {
   id: string
@@ -64,8 +68,13 @@ export class ProviderRegistry {
     const ids = new Set(this.config.providers.schedule)
     // Instance-managed keys are the primary settings path; selecting a BYO-key
     // adapter in Settings must not also require an env-only provider slot.
+    // Keyless providers (Ryanair) are available without configuration.
     for (const provider of KNOWN_PROVIDERS) {
       if (!(provider.capabilities as readonly string[]).includes('schedule') || provider.id === 'demo') continue
+      if (KEYLESS_PROVIDERS.has(provider.id)) {
+        ids.add(provider.id)
+        continue
+      }
       if (await this.instanceCredentialMasked(provider.id) || this.config.envCredentials[provider.id]) ids.add(provider.id)
     }
     return Promise.all([...ids].map(async (id) => {
@@ -74,7 +83,7 @@ export class ProviderRegistry {
       const state = (await this.db.select({ enabled: providerState.enabled }).from(providerState).where(eq(providerState.providerId, id)).limit(1))[0]
       if (state?.enabled === false) return { id, name: provider.displayName, attribution: provider.attribution, state: 'disabled', message: `${provider.displayName} is disabled in provider settings.` }
       if (!provider.implemented) return { id, name: provider.displayName, attribution: provider.attribution, state: 'adapter_unavailable', message: `${provider.displayName} is configured, but its schedule adapter is not implemented in this version.` }
-      if (id !== 'demo') {
+      if (id !== 'demo' && !KEYLESS_PROVIDERS.has(id)) {
         const instance = await this.instanceCredentialMasked(id)
         const env = this.credentialReport(id)
         if (!instance && !env.configured) return { id, name: provider.displayName, attribution: provider.attribution, state: 'unconfigured', message: `${provider.displayName} is selected for schedules, but its API key is not configured.` }
@@ -91,14 +100,17 @@ export class ProviderRegistry {
     state: 'ready' | 'unconfigured' | 'disabled' | 'adapter_unavailable'
     message: string
   }>> {
-    const ids = [...new Set(this.config.providers.schedule)]
-    return Promise.all(ids.map(async (id) => {
+    const ids = new Set(this.config.providers.schedule)
+    for (const provider of KNOWN_PROVIDERS) {
+      if (KEYLESS_PROVIDERS.has(provider.id)) ids.add(provider.id)
+    }
+    return Promise.all([...ids].map(async (id) => {
       const provider = KNOWN_PROVIDERS.find((item) => item.id === id)
       const state = (await this.db.select({ enabled: providerState.enabled }).from(providerState).where(eq(providerState.providerId, id)).limit(1))[0]
       if (!provider) return { id, name: id, attribution: id, state: 'adapter_unavailable', message: 'This provider is not registered in Gfloge.' }
       if (state?.enabled === false) return { id, name: provider.displayName, attribution: provider.attribution, state: 'disabled', message: `${provider.displayName} is disabled in provider settings.` }
       if (!provider.implemented) return { id, name: provider.displayName, attribution: provider.attribution, state: 'adapter_unavailable', message: `${provider.displayName} is configured, but its schedule adapter is not implemented in this version.` }
-      if (id !== 'demo' && !(await this.credentials(id))) {
+      if (id !== 'demo' && !KEYLESS_PROVIDERS.has(id) && !(await this.credentials(id))) {
         return { id, name: provider.displayName, attribution: provider.attribution, state: 'unconfigured', message: `${provider.displayName} needs credentials before it can be queried.` }
       }
       return { id, name: provider.displayName, attribution: provider.attribution, state: 'ready', message: `${provider.displayName} is ready for schedule searches.` }
@@ -165,10 +177,10 @@ export class ProviderRegistry {
         return {
           id: p.id,
           displayName: p.displayName,
-          configured: p.id === 'demo' || !!instance || env.configured,
+          configured: p.id === 'demo' || KEYLESS_PROVIDERS.has(p.id) || !!instance || env.configured,
           capabilities: [...p.capabilities],
           enabled: state?.enabled ?? true,
-          status: !p.implemented ? 'adapter not implemented yet' : p.id !== 'demo' && !instance && !env.configured ? 'credentials not configured' : 'ready',
+          status: !p.implemented ? 'adapter not implemented yet' : p.id !== 'demo' && !KEYLESS_PROVIDERS.has(p.id) && !instance && !env.configured ? 'credentials not configured' : 'ready',
           attribution: p.attribution,
           usedFor: usedFor.get(p.id) ?? [],
           credentialHint: instance ?? env.hint,

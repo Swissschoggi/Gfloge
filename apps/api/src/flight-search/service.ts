@@ -20,6 +20,7 @@ import { searchHistoricalCriteria } from '../historical/query.js'
 import type { ProviderRegistry } from '../providers/registry.js'
 import { parseAirLabsInstant, searchAirLabsSchedules } from '../providers/airlabs-schedule.js'
 import { searchTravelRiskFlights } from '../providers/travelrisk.js'
+import { searchRyanairSchedules } from '../providers/ryanair.js'
 import { airlinesByCodes, airportsByCodes, searchAirlines, searchAirports } from '../reference/search.js'
 import { signFlightCandidate } from './candidate-token.js'
 
@@ -301,6 +302,86 @@ export async function searchFlights(
         kind: 'schedule',
         status: provider.state === 'unconfigured' ? 'not_configured' : 'unavailable',
         message: provider.message,
+        attribution: provider.attribution,
+      })
+      continue
+    }
+    if (provider.id === 'ryanair') {
+      // Ryanair's public timetable is route/date based. Skip it for other
+      // airlines and for searches without a complete route so it does not add
+      // noise to every query.
+      if (input.code && !/^(FR|RYR)/i.test(input.code)) continue
+      const ryanairDeparture = singleResolvedAirport(input.departure, departureOptions)
+      const ryanairArrival = singleResolvedAirport(input.arrival, arrivalOptions)
+      if (!ryanairDeparture?.iata || !ryanairArrival?.iata) continue
+      const departure = departureOptions.find((airport) => airport.iata === ryanairDeparture.iata) ?? null
+      const arrival = arrivalOptions.find((airport) => airport.iata === ryanairArrival.iata) ?? null
+      const result = await searchRyanairSchedules({
+        departure: ryanairDeparture.iata,
+        arrival: ryanairArrival.iata,
+        date: input.date,
+      })
+      if (result.state === 'unsupported') continue
+      if (result.state !== 'searched') {
+        sources.push({
+          id: provider.id,
+          name: provider.name,
+          kind: 'schedule',
+          status: result.state === 'no_results' ? 'no_results' : result.state === 'rate_limited' ? 'rate_limited' : 'error',
+          message: result.message,
+          attribution: provider.attribution,
+        })
+        continue
+      }
+      const airline = (await airlinesByCodes(db, ['FR'])).get('FR') ?? null
+      let ryanairMatches = 0
+      for (const row of result.flights) {
+        if (input.code && !codeVariants.includes(compactFlightCode(row.flightNumber))) continue
+        const departureTz = departure?.tz ?? 'UTC'
+        const arrivalTz = arrival?.tz ?? 'UTC'
+        const depUtc = localToUtc(`${input.date}T${row.departureLocalTime}`, departureTz)
+        const arrivalDate = row.arrivalLocalTime <= row.departureLocalTime ? nextDate(input.date) : input.date
+        const arrUtc = localToUtc(`${arrivalDate}T${row.arrivalLocalTime}`, arrivalTz)
+        if (!Number.isFinite(depUtc.getTime()) || !Number.isFinite(arrUtc.getTime())) continue
+        if (!isDateAndTimeMatch(depUtc, departure, input)) continue
+        const base = {
+          id: `ryanair:${candidateDigest([row.flightNumber, row.departureIata, row.arrivalIata, depUtc.toISOString()].join('|'))}`,
+          token: null,
+          flightId: null,
+          kind: 'schedule' as const,
+          evidence: 'verified_schedule' as const,
+          flightCode: row.flightNumber,
+          airlineCode: 'FR',
+          departureCode: departure?.iata ?? row.departureIata,
+          arrivalCode: arrival?.iata ?? row.arrivalIata,
+          airline,
+          departure,
+          arrival,
+          departureTimeUtc: depUtc.toISOString(),
+          arrivalTimeUtc: arrUtc.toISOString(),
+          aircraftRegistration: null,
+          aircraftType: null,
+          status: 'scheduled' as const,
+          depTerminal: null,
+          depGate: null,
+          arrTerminal: null,
+          arrGate: null,
+          arrBaggage: null,
+          source: sourceReference('ryanair', 'Ryanair timetable', 'Ryanair public timetable · ryanair.com', null),
+          additionalSources: [],
+        }
+        const missing = missingFields(base)
+        candidates.push({ ...base, evidence: missingCoreFields(missing) ? 'incomplete' : 'verified_schedule', missingFields: missing })
+        ryanairMatches++
+      }
+      sources.push({
+        id: provider.id,
+        name: provider.name,
+        kind: 'schedule',
+        status: ryanairMatches ? 'searched' : 'no_results',
+        message: ryanairMatches
+          ? `${ryanairMatches} Ryanair timetable candidate${ryanairMatches === 1 ? '' : 's'} matched. This source covers Ryanair's own network only.`
+          : 'Ryanair’s timetable was queried but has no matching flights on this route and date. It covers Ryanair only.',
         attribution: provider.attribution,
       })
       continue
