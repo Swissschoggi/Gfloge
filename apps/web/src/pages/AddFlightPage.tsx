@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toLocalIso } from '@gfloge/shared'
 import type { AirlineSearchResult, AirportSearchResult, FlightRead, FlightSearchCandidate, FlightSearchResponse, HealthPayload } from '@gfloge/shared'
 import { api } from '../api/client'
 import { Combobox } from '../components/Combobox'
@@ -12,6 +13,17 @@ type Mode = 'track' | 'log'
 function localDateKey(date = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** UTC instant from a search candidate as the airport-local wall clock a manual record needs. */
+function candidateLocalTime(iso: string | null, tz: string | null | undefined): string | null {
+  if (!iso) return null
+  if (!tz) return iso.slice(0, 16)
+  try {
+    return toLocalIso(new Date(iso), tz)
+  } catch {
+    return iso.slice(0, 16)
+  }
 }
 
 export function AddFlightPage() {
@@ -371,6 +383,7 @@ export function AddFlightPage() {
               initialCode={code}
               initialDeparture={departure}
               initialArrival={arrival}
+              candidate={selected}
               onCreated={async (createdManualId) => {
                 setManualId(createdManualId)
                 setSelected(null)
@@ -472,6 +485,7 @@ function ManualFlightForm({
   initialCode,
   initialDeparture,
   initialArrival,
+  candidate,
   onCreated,
   creating,
   submit,
@@ -479,6 +493,7 @@ function ManualFlightForm({
   initialCode: string
   initialDeparture: AirportSearchResult | null
   initialArrival: AirportSearchResult | null
+  candidate: FlightSearchCandidate | null
   onCreated: (manualId: string) => void
   creating: boolean
   submit: (payload: Record<string, string | undefined>) => Promise<unknown>
@@ -486,6 +501,7 @@ function ManualFlightForm({
   const [flightNumber, setFlightNumber] = useState(initialCode)
   const [depAirport, setDepAirport] = useState<AirportSearchResult | null>(initialDeparture)
   const [arrAirport, setArrAirport] = useState<AirportSearchResult | null>(initialArrival)
+  const [airline, setAirline] = useState<AirlineSearchResult | null>(null)
   const [depSearch, setDepSearch] = useState('')
   const [arrSearch, setArrSearch] = useState('')
   const [depLocal, setDepLocal] = useState('')
@@ -513,6 +529,24 @@ function ManualFlightForm({
     appliedArrival.current = initialArrival.id
     setArrAirport(initialArrival)
   }, [initialArrival])
+
+  // A selected search result is a much richer source than the typed query, so
+  // fill the record from it: flight code, airline, route, both local times and
+  // the aircraft type. Applied once per distinct result so later edits stick.
+  const appliedCandidate = useRef<string | null>(null)
+  useEffect(() => {
+    if (!candidate) return
+    const signature = [candidate.id, candidate.departureTimeUtc, candidate.arrivalTimeUtc, candidate.aircraftType].join('|')
+    if (appliedCandidate.current === signature) return
+    appliedCandidate.current = signature
+    if (candidate.flightCode) setFlightNumber(candidate.flightCode)
+    setAirline(candidate.airline)
+    if (candidate.departure) setDepAirport(candidate.departure)
+    if (candidate.arrival) setArrAirport(candidate.arrival)
+    setDepLocal(candidateLocalTime(candidate.departureTimeUtc, candidate.departure?.tz) ?? '')
+    setArrLocal(candidateLocalTime(candidate.arrivalTimeUtc, candidate.arrival?.tz) ?? '')
+    setAircraftType(candidate.aircraftType ?? '')
+  }, [candidate])
 
   const depDebounced = useDebouncedValue(depSearch)
   const arrDebounced = useDebouncedValue(arrSearch)
@@ -543,6 +577,8 @@ function ManualFlightForm({
     try {
       const res = (await submit({
         flightNumber: flightNumber || undefined,
+        airlineIata: airline?.iata ?? undefined,
+        airlineIcao: airline?.icao ?? undefined,
         departureIata: dep.iata ?? undefined,
         departureIcao: dep.icao ?? undefined,
         arrivalIata: arr.iata ?? undefined,
