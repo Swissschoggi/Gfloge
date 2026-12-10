@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, eq, ilike, or } from 'drizzle-orm'
+import { eq, ilike, or } from 'drizzle-orm'
 import { aircraft, aircraftTypes, userFlights } from '@gfloge/db'
-import type { Db } from '@gfloge/db'
 import { flightsById, manualFlightsById } from '../flights-read.js'
 
 function requireUser(req: FastifyRequest): { id: string } {

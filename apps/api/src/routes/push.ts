@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { instanceSettings, pushSubscriptions, users, userFlights, flights, manualFlights, notificationDeliveries, flightNotificationState } from '@gfloge/db'
+import { instanceSettings, pushSubscriptions, users, userFlights, notificationDeliveries, flightNotificationState } from '@gfloge/db'
 import type { Db } from '@gfloge/db'
 import webpush from 'web-push'
 import { flightsById, manualFlightsById } from '../flights-read.js'
@@ -56,7 +56,7 @@ export function registerPushRoutes(app: FastifyInstance): void {
     return { ok: true }
   })
 
-  app.post('/api/v1/push/test', async (req, reply) => {
+  app.post('/api/v1/push/test', async (req) => {
     const user = requireUser(req)
     const keys = await getVapidKeys(db)
     webpush.setVapidDetails('mailto:admin@gfloge.local', keys.publicKey, keys.privateKey)
@@ -66,7 +66,7 @@ export function registerPushRoutes(app: FastifyInstance): void {
       try {
         await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ title: 'Gfloge test', body: 'Notifications are working.' }))
         sent++
-      } catch (err) {
+      } catch {
         await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id))
       }
     }
