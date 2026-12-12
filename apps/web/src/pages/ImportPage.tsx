@@ -3,6 +3,13 @@ import { Link, useNavigate } from 'react-router'
 import { useMutation } from '@tanstack/react-query'
 import { api } from '../api/client'
 
+function formatLabel(format: string): string {
+  if (format === 'flighty') return 'Flighty CSV'
+  if (format === 'openflights') return 'OpenFlights CSV'
+  if (format === 'ics') return 'ICS calendar'
+  return 'generic CSV'
+}
+
 type PreviewRow = {
   rowIndex: number
   flightNumber: string | null
@@ -41,7 +48,7 @@ export function ImportPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [content, setContent] = useState<string | null>(null)
-  const [format, setFormat] = useState('generic')
+  const [format, setFormat] = useState('auto')
   const [preview, setPreview] = useState<PreviewResponse | null>(null)
   const [commitResult, setCommitResult] = useState<CommitResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -182,11 +189,15 @@ export function ImportPage() {
             <div className="field">
               <label htmlFor="import-format">Source format</label>
               <select id="import-format" className="select" value={format} onChange={(event) => setFormat(event.target.value)}>
-                <option value="generic">Generic CSV</option>
+                <option value="auto">Detect automatically</option>
                 <option value="flighty">Flighty CSV</option>
                 <option value="openflights">OpenFlights CSV</option>
                 <option value="ics">ICS (TripIt calendar)</option>
+                <option value="generic">Generic CSV</option>
               </select>
+              <p className="hint">
+                {preview ? `Detected ${formatLabel(preview.format)}.` : 'Flighty, OpenFlights and ICS exports are recognised from their headers.'}
+              </p>
             </div>
           </section>
 

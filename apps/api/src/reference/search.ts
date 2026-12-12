@@ -235,17 +235,53 @@ export async function resolveCanonicalAircraftType(db: Db, rawCode: string) {
   const legacy = (await db.select().from(aircraftTypes).where(or(eq(sql`upper(${aircraftTypes.icaoType})`, code), eq(sql`upper(${aircraftTypes.iataType})`, code))).limit(1))[0]
   if (legacy) return legacy
   const reference = (await db.select().from(refAircraftTypes).where(or(eq(sql`upper(${refAircraftTypes.icaoType})`, code), eq(sql`upper(${refAircraftTypes.iataType})`, code))).limit(1))[0]
-  if (!reference) return null
-  const [created] = await db.insert(aircraftTypes).values({
-    icaoType: reference.icaoType,
-    iataType: reference.iataType,
-    manufacturer: reference.manufacturer ?? '',
-    name: reference.name,
-    family: null,
-    source: `reference:${reference.source}`,
-  }).onConflictDoNothing().returning()
-  if (created) return created
-  return (await db.select().from(aircraftTypes).where(or(eq(sql`upper(${aircraftTypes.icaoType})`, code), eq(sql`upper(${aircraftTypes.iataType})`, code))).limit(1))[0] ?? null
+  const mirror = async (row: typeof refAircraftTypes.$inferSelect) => {
+    const [created] = await db.insert(aircraftTypes).values({
+      icaoType: row.icaoType,
+      iataType: row.iataType,
+      manufacturer: row.manufacturer ?? '',
+      name: row.name,
+      family: null,
+      source: `reference:${row.source}`,
+    }).onConflictDoNothing().returning()
+    if (created) return created
+    return (await db.select().from(aircraftTypes)
+      .where(or(eq(sql`upper(${aircraftTypes.icaoType})`, row.icaoType.toUpperCase()), eq(sql`upper(${aircraftTypes.name})`, row.name.toUpperCase())))
+      .limit(1))[0] ?? null
+  }
+  if (reference) return mirror(reference)
+
+  // Flighty exports the full type name ("Airbus A320", "Boeing 777-300 ER")
+  // rather than an ICAO type code. Match the reference name with spaces and
+  // punctuation ignored so those records still enrich.
+  const nameKey = rawCode.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (!nameKey) return null
+  const nameMatches = sql`regexp_replace(lower(${aircraftTypes.name}), '[^a-z0-9]', '', 'g') = ${nameKey}`
+  const legacyByName = (await db.select().from(aircraftTypes).where(nameMatches).limit(1))[0]
+  if (legacyByName) return legacyByName
+  const refNameMatches = sql`regexp_replace(lower(${refAircraftTypes.name}), '[^a-z0-9]', '', 'g') = ${nameKey}`
+  const referenceByName = (await db.select().from(refAircraftTypes).where(refNameMatches).limit(1))[0]
+  if (referenceByName) return mirror(referenceByName)
+
+  // Marketing names differ from the ICAO register ("Embraer 190" is an E190
+  // / ERJ-190-100). Map the common families before giving up.
+  const aliases: Record<string, string> = {
+    embraer170: 'E170',
+    embraer175: 'E175',
+    embraer190: 'E190',
+    embraer195: 'E195',
+    crj700: 'CRJ7',
+    crj900: 'CRJ9',
+    crj1000: 'CRJX',
+    atr72: 'AT72',
+    atr42: 'AT45',
+  }
+  const alias = aliases[nameKey]
+  if (!alias) return null
+  const legacyAlias = (await db.select().from(aircraftTypes).where(eq(sql`upper(${aircraftTypes.icaoType})`, alias)).limit(1))[0]
+  if (legacyAlias) return legacyAlias
+  const refAlias = (await db.select().from(refAircraftTypes).where(eq(sql`upper(${refAircraftTypes.icaoType})`, alias)).limit(1))[0]
+  return refAlias ? mirror(refAlias) : null
 }
 
 export async function searchAircraftTypes(db: Db, rawQuery: string, limit = 50): Promise<AircraftTypeSearchResult[]> {

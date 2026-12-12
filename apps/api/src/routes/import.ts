@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { manualFlights, userFlights, importBatches } from '@gfloge/db'
-import { distanceKm, localToUtc, utcDateKey } from '@gfloge/shared'
+import { distanceKm, localToUtc, normalizeFlightNumber, utcDateKey } from '@gfloge/shared'
 import { resolveCanonicalAirport, resolveCanonicalAirline, resolveCanonicalAircraftType } from '../reference/search.js'
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -64,6 +64,61 @@ function findColumn(headers: string[], candidates: string[]): number {
   return -1
 }
 
+type CabinValue = 'none' | 'eco' | 'premium' | 'business' | 'first'
+
+function normalizeCabin(value: string | undefined): CabinValue | undefined {
+  if (!value?.trim()) return undefined
+  const key = normalizeHeader(value)
+  if (key === 'economy' || key === 'eco' || key === 'coach' || key === 'y') return 'eco'
+  if (key === 'premiumeconomy' || key === 'premium' || key === 'w') return 'premium'
+  if (key === 'business' || key === 'j' || key === 'c') return 'business'
+  if (key === 'first' || key === 'f') return 'first'
+  if (key === 'none') return 'none'
+  return undefined
+}
+
+function normalizeFlightReason(value: string | undefined): string | undefined {
+  if (!value?.trim()) return undefined
+  const labels: Record<string, string> = { leisure: 'Leisure', business: 'Business', crew: 'Crew', commute: 'Commute', personal: 'Personal', other: 'Other' }
+  return labels[normalizeHeader(value)] ?? value.trim()
+}
+
+function normalizeSeatType(value: string | undefined): string | undefined {
+  if (!value?.trim()) return undefined
+  const key = normalizeHeader(value)
+  if (key === 'w' || key === 'window') return 'Window'
+  if (key === 'a' || key === 'aisle') return 'Aisle'
+  if (key === 'm' || key === 'middle') return 'Middle'
+  return value.trim()
+}
+
+/** Flighty and other exports embed the full local timestamp; generic files use date + time. */
+function localTimestamp(date: string | undefined, time: string | undefined): string | undefined {
+  const value = time?.trim()
+  if (!value) return undefined
+  const full = value.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/)
+  if (full) return `${full[1]}T${full[2]}`
+  if (!date?.trim()) return value
+  const clock = value.match(/^(\d{1,2}:\d{2})/)
+  return clock ? `${date.trim()}T${clock[1]}` : value
+}
+
+export function detectImportFormat(text: string): 'flighty' | 'openflights' | 'ics' | 'generic' {
+  const clean = text.replace(/^\uFEFF/, '').trimStart()
+  if (/^BEGIN:VCALENDAR/i.test(clean) || /BEGIN:VEVENT/i.test(clean)) return 'ics'
+  const headers = new Set((parseCsv(clean)[0] ?? []).map(normalizeHeader))
+  if (headers.has('flightflightyid') || (headers.has('gatedeparturescheduled') && headers.has('aircrafttypename'))) {
+    return 'flighty'
+  }
+  if (headers.has('seattype') && (headers.has('plane') || headers.has('reason'))) return 'openflights'
+  return 'generic'
+}
+
+function resolveImportFormat(requested: string | undefined, text: string): 'flighty' | 'openflights' | 'ics' | 'generic' {
+  if (requested === 'flighty' || requested === 'openflights' || requested === 'ics') return requested
+  return detectImportFormat(text)
+}
+
 function parseGenericCsv(text: string): { headers: string[]; rows: ParsedRow[]; errors: string[] } {
   const errors: string[] = []
   const allRows = parseCsv(text)
@@ -77,13 +132,13 @@ function parseGenericCsv(text: string): { headers: string[]; rows: ParsedRow[]; 
   const iAirline = idx(['airline', 'airlinecode', 'carrier', 'airlineiata', 'airlineicao'])
   const iDep = idx(['departure', 'dep', 'origin', 'from', 'departureairport', 'departureiata', 'departureicao', 'originiata', 'originicao'])
   const iArr = idx(['arrival', 'arr', 'destination', 'to', 'arrivalairport', 'arrivaliata', 'arrivalicao', 'destinationiata', 'destinationicao'])
-  const iDepTime = idx(['departuretime', 'deptime', 'departurelocal', 'scheduleddeparture', 'deputctime', 'departureutc'])
-  const iArrTime = idx(['arrivaltime', 'arrtime', 'arrivallocal', 'scheduledarrival', 'arrutctime', 'arrivalutc'])
+  const iDepTime = idx(['gatedeparturescheduled', 'departuretime', 'deptime', 'departurelocal', 'scheduleddeparture', 'deputctime', 'departureutc'])
+  const iArrTime = idx(['gatearrivalscheduled', 'arrivaltime', 'arrtime', 'arrivallocal', 'scheduledarrival', 'arrutctime', 'arrivalutc'])
   const iDate = idx(['date', 'departuredate', 'flightdate', 'traveldate'])
-  const iAircraft = idx(['aircraft', 'aircrafttype', 'aircraftmodel', 'equipment'])
+  const iAircraft = idx(['aircrafttypename', 'aircraft', 'aircrafttype', 'aircraftmodel', 'equipment'])
   const iReg = idx(['registration', 'reg', 'tail', 'tailnumber', 'aircraftregistration'])
   const iSeat = idx(['seat', 'seatnumber'])
-  const iCabin = idx(['cabin', 'cabinclass', 'class'])
+  const iCabin = idx(['cabinclass', 'cabin', 'class'])
   const iNote = idx(['note', 'notes', 'comment', 'comments'])
   const iStatus = idx(['status', 'flightstatus'])
 
@@ -106,21 +161,17 @@ function parseGenericCsv(text: string): { headers: string[]; rows: ParsedRow[]; 
       else if (val.length === 4) row.arrivalIcao = val
       else row.arrivalIata = val.slice(0, 3)
     }
-    if (iDate >= 0 && cells[iDate]?.trim()) {
-      const dateVal = cells[iDate].trim()
-      if (iDepTime >= 0 && cells[iDepTime]?.trim()) row.departureLocal = `${dateVal}T${cells[iDepTime].trim()}`
-      else row.departureLocal = `${dateVal}T00:00`
-      if (iArrTime >= 0 && cells[iArrTime]?.trim()) row.arrivalLocal = `${dateVal}T${cells[iArrTime].trim()}`
-    } else {
-      if (iDepTime >= 0 && cells[iDepTime]?.trim()) row.departureLocal = cells[iDepTime].trim()
-      if (iArrTime >= 0 && cells[iArrTime]?.trim()) row.arrivalLocal = cells[iArrTime].trim()
-    }
+    const dateVal = iDate >= 0 ? cells[iDate]?.trim() : undefined
+    row.departureLocal = localTimestamp(dateVal, iDepTime >= 0 ? cells[iDepTime] : undefined) ?? (dateVal ? `${dateVal}T00:00` : undefined)
+    row.arrivalLocal = localTimestamp(dateVal, iArrTime >= 0 ? cells[iArrTime] : undefined)
     if (iAircraft >= 0 && cells[iAircraft]?.trim()) row.aircraftType = cells[iAircraft].trim()
     if (iReg >= 0 && cells[iReg]?.trim()) row.registration = cells[iReg].trim()
     if (iSeat >= 0 && cells[iSeat]?.trim()) row.seat = cells[iSeat].trim()
-    if (iCabin >= 0 && cells[iCabin]?.trim()) row.cabin = cells[iCabin].trim()
+    if (iCabin >= 0 && cells[iCabin]?.trim()) row.cabin = normalizeCabin(cells[iCabin])
     if (iNote >= 0 && cells[iNote]?.trim()) row.note = cells[iNote].trim()
-    if (iStatus >= 0 && cells[iStatus]?.trim()) row.status = cells[iStatus].trim()
+    const cancelled = row.raw['Canceled']?.trim().toLowerCase() === 'true' || row.raw['Canceled']?.trim() === '1'
+    if (cancelled) row.status = 'cancelled'
+    else if (iStatus >= 0 && cells[iStatus]?.trim()) row.status = cells[iStatus].trim()
     if (iDep < 0 && iArr < 0 && iFlight < 0) {
       errors.push(`Row ${i + 2}: no recognizable flight data columns found.`)
       continue
@@ -190,7 +241,13 @@ function parseFlightyCsv(text: string): { rows: ParsedRow[]; errors: string[] } 
     const canceled = get(cells, 'Canceled')
     const divertedTo = get(cells, 'Diverted To').toUpperCase()
     const schedGateDep = get(cells, 'Gate Departure (Scheduled)')
+    const actualGateDep = get(cells, 'Gate Departure (Actual)')
+    const schedTakeoff = get(cells, 'Take off (Scheduled)')
+    const actualTakeoff = get(cells, 'Take off (Actual)')
     const schedGateArr = get(cells, 'Gate Arrival (Scheduled)')
+    const actualGateArr = get(cells, 'Gate Arrival (Actual)')
+    const schedLanding = get(cells, 'Landing (Scheduled)')
+    const actualLanding = get(cells, 'Landing (Actual)')
     const aircraftType = get(cells, 'Aircraft Type Name')
     const tailNumber = get(cells, 'Tail Number')
     const seat = get(cells, 'Seat')
@@ -203,17 +260,18 @@ function parseFlightyCsv(text: string): { rows: ParsedRow[]; errors: string[] } 
       continue
     }
 
-    const cabinMap: Record<string, string> = { economy: 'eco', premiumeconomy: 'premium', business: 'business', first: 'first' }
-    const cabinNormalized = cabinClass ? (cabinMap[cabinClass.toLowerCase().replace(/[^a-z]/g, '')] ?? cabinClass) : undefined
-
     const isCancelled = canceled.toLowerCase() === 'true' || canceled.toLowerCase() === 'yes' || canceled === '1'
 
     const arrivalAirport = divertedTo || to
+    const isoLocal = (value: string): string | undefined => {
+      const match = value.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/)
+      return match ? `${match[1]}T${match[2]}` : undefined
+    }
 
-    // Flighty timestamps are ISO local (YYYY-MM-DDTHH:MM or with seconds).
-    // Use them directly when available; fall back to date + midnight.
-    const depLocal = schedGateDep && schedGateDep.includes('T') ? schedGateDep.slice(0, 16) : (date ? `${date}T00:00` : undefined)
-    const arrLocal = schedGateArr && schedGateArr.includes('T') ? schedGateArr.slice(0, 16) : (date && schedGateArr ? schedGateArr : undefined)
+    // Scheduled gate time is the best anchor; fall back through the other
+    // timeline fields when an export omits it.
+    const depLocal = isoLocal(schedGateDep) ?? isoLocal(schedTakeoff) ?? isoLocal(actualGateDep) ?? isoLocal(actualTakeoff) ?? (date ? `${date}T00:00` : undefined)
+    const arrLocal = isoLocal(schedGateArr) ?? isoLocal(schedLanding) ?? isoLocal(actualGateArr) ?? isoLocal(actualLanding) ?? (date ? `${date}T00:00` : undefined)
 
     const row: ParsedRow = {
       rowIndex: i + 2,
@@ -228,7 +286,7 @@ function parseFlightyCsv(text: string): { rows: ParsedRow[]; errors: string[] } 
       aircraftType: aircraftType || undefined,
       registration: tailNumber || undefined,
       seat: seat || undefined,
-      cabin: cabinNormalized,
+      cabin: normalizeCabin(cabinClass),
       note: notes || undefined,
       status: isCancelled ? 'cancelled' : undefined,
       sourceRecordId: flightFlightyId || undefined,
@@ -308,6 +366,21 @@ function parseIcsText(text: string): { rows: ParsedRow[]; errors: string[] } {
   return { rows, errors }
 }
 
+export type ImportFormat = 'flighty' | 'openflights' | 'ics' | 'generic'
+
+export function parseImportFile(text: string, format: ImportFormat): { headers: string[]; rows: ParsedRow[]; errors: string[] } {
+  if (format === 'ics') {
+    const result = parseIcsText(text)
+    return { headers: ['VEVENT'], rows: result.rows, errors: result.errors }
+  }
+  if (format === 'flighty') {
+    const result = parseFlightyCsv(text)
+    return { headers: parseCsv(text.replace(/^\uFEFF/, ''))[0] ?? [], rows: result.rows, errors: result.errors }
+  }
+  if (format === 'openflights') return parseOpenFlightsCsv(text)
+  return parseGenericCsv(text)
+}
+
 export function registerImportRoutes(app: FastifyInstance): void {
   const db = app.db
 
@@ -319,23 +392,11 @@ export function registerImportRoutes(app: FastifyInstance): void {
     if (body.content.length > MAX_FILE_BYTES) {
       return reply.code(413).send({ error: { code: 'too_large', message: 'File exceeds 5 MB.' } })
     }
-    const format = body.format ?? 'auto'
-    let parsed: { headers: string[]; rows: ParsedRow[]; errors: string[] }
-    if (format === 'ics') {
-      const result = parseIcsText(body.content)
-      parsed = { headers: ['VEVENT'], rows: result.rows, errors: result.errors }
-    } else if (format === 'flighty') {
-      const result = parseFlightyCsv(body.content)
-      parsed = { headers: parseCsv(body.content.replace(/^\uFEFF/, ''))[0] ?? [], rows: result.rows, errors: result.errors }
-    } else if (format === 'openflights') {
-      const result = parseOpenFlightsCsv(body.content)
-      parsed = { headers: result.headers, rows: result.rows, errors: result.errors }
-    } else {
-      parsed = parseGenericCsv(body.content)
-    }
+    const format = resolveImportFormat(body.format, body.content)
+    const parsed = parseImportFile(body.content, format)
     return {
       fileName: body.fileName ?? null,
-      format: format === 'auto' ? 'generic' : format,
+      format,
       headers: parsed.headers,
       totalRows: parsed.rows.length,
       errors: parsed.errors,
@@ -364,19 +425,8 @@ export function registerImportRoutes(app: FastifyInstance): void {
     if (body.content.length > MAX_FILE_BYTES) {
       return reply.code(413).send({ error: { code: 'too_large', message: 'File exceeds 5 MB.' } })
     }
-    let parsed: { headers: string[]; rows: ParsedRow[]; errors: string[] }
-    if (body.format === 'ics') {
-      const result = parseIcsText(body.content)
-      parsed = { headers: ['VEVENT'], rows: result.rows, errors: result.errors }
-    } else if (body.format === 'flighty') {
-      const result = parseFlightyCsv(body.content)
-      parsed = { headers: parseCsv(body.content.replace(/^\uFEFF/, ''))[0] ?? [], rows: result.rows, errors: result.errors }
-    } else if (body.format === 'openflights') {
-      const result = parseOpenFlightsCsv(body.content)
-      parsed = { headers: result.headers, rows: result.rows, errors: result.errors }
-    } else {
-      parsed = parseGenericCsv(body.content)
-    }
+    const format = resolveImportFormat(body.format, body.content)
+    const parsed = parseImportFile(body.content, format)
     if (parsed.rows.length === 0) {
       return reply.code(400).send({ error: { code: 'validation', message: 'No flight records found in the file.' } })
     }
@@ -386,7 +436,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
 
     const [batch] = await db.insert(importBatches).values({
       userId,
-      sourceFormat: body.format ?? 'generic',
+      sourceFormat: format,
       fileName: body.fileName ?? null,
       totalRows: parsed.rows.length,
       status: 'processing',
@@ -401,10 +451,16 @@ export function registerImportRoutes(app: FastifyInstance): void {
 
     for (const row of rowsToImport) {
       try {
-        const depAirport = await resolveCanonicalAirport(db, row.departureIata ?? row.departureIcao ?? '')
-        const arrAirport = await resolveCanonicalAirport(db, row.arrivalIata ?? row.arrivalIcao ?? '')
+        const depCode = row.departureIata ?? row.departureIcao ?? ''
+        const arrCode = row.arrivalIata ?? row.arrivalIcao ?? ''
+        const depAirport = await resolveCanonicalAirport(db, depCode)
+        const arrAirport = await resolveCanonicalAirport(db, arrCode)
         if (!depAirport || !arrAirport) {
-          failures.push({ row: row.rowIndex, reason: 'Airport not found in reference data.' })
+          const missing = !depAirport ? depCode : arrCode
+          failures.push({
+            row: row.rowIndex,
+            reason: `Airport ${missing} is not in the airport reference data. Install Airports under Settings -> Reference data and retry.`,
+          })
           failed++
           continue
         }
@@ -423,26 +479,37 @@ export function registerImportRoutes(app: FastifyInstance): void {
           try { arrUtc = localToUtc(row.arrivalLocal, arrTz) } catch { arrUtc = new Date(row.arrivalLocal) }
         }
 
-        const existing = await db.select({ id: manualFlights.id }).from(manualFlights)
-          .where(and(eq(manualFlights.userId, userId), eq(manualFlights.depDateKey, utcDateKey(depUtc)), eq(manualFlights.departureAirportId, depAirport.id), eq(manualFlights.arrivalAirportId, arrAirport.id)))
-          .limit(1)
-        if (existing.length > 0 && row.flightNumber) {
-          const existingFlight = await db.select({ flightNumber: manualFlights.flightNumber }).from(manualFlights).where(eq(manualFlights.id, existing[0].id)).limit(1)
-          if (existingFlight[0]?.flightNumber === row.flightNumber) {
-            skipped++
-            continue
-          }
-        }
-
         let airlineId: string | null = null
+        let airlineCode: string | undefined
         if (row.airline) {
           const resolved = await resolveCanonicalAirline(db, row.airline)
           airlineId = resolved?.id ?? null
+          airlineCode = resolved?.iata ?? resolved?.icao ?? row.airline
         }
         let aircraftTypeId: string | null = null
         if (row.aircraftType) {
           const resolved = await resolveCanonicalAircraftType(db, row.aircraftType)
           aircraftTypeId = resolved?.id ?? null
+        }
+
+        // Flighty's "Flight" column is just the number; combine it with the
+        // airline code once the airline is known (WK 130, not 130).
+        const rawFlightNumber = row.flightNumber?.trim()
+        const flightNumber = rawFlightNumber
+          ? (/^\d{1,4}[A-Z]?$/i.test(rawFlightNumber) && airlineCode
+              ? `${airlineCode.toUpperCase()} ${rawFlightNumber.toUpperCase()}`
+              : normalizeFlightNumber(rawFlightNumber))
+          : null
+
+        const existing = await db.select({ id: manualFlights.id }).from(manualFlights)
+          .where(and(eq(manualFlights.userId, userId), eq(manualFlights.depDateKey, utcDateKey(depUtc)), eq(manualFlights.departureAirportId, depAirport.id), eq(manualFlights.arrivalAirportId, arrAirport.id)))
+          .limit(1)
+        if (existing.length > 0 && flightNumber) {
+          const existingFlight = await db.select({ flightNumber: manualFlights.flightNumber }).from(manualFlights).where(eq(manualFlights.id, existing[0].id)).limit(1)
+          if (existingFlight[0]?.flightNumber === flightNumber) {
+            skipped++
+            continue
+          }
         }
 
         const raw = row.raw ?? {}
@@ -452,7 +519,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
         const arrGate = raw['Arr Gate']?.trim() || raw['arr_gate']?.trim() || null
         const pnr = raw['PNR']?.trim() || raw['pnr']?.trim() || null
         const seatType = raw['Seat Type']?.trim() || raw['seat_type']?.trim() || null
-        const flightReason = raw['Flight Reason']?.trim() || raw['flight_reason']?.trim() || null
+        const flightReason = normalizeFlightReason(raw['Flight Reason'] || raw['flight_reason']) ?? null
         const cancelled = raw['Canceled']?.trim()?.toLowerCase() === 'true' || raw['Canceled']?.trim()?.toLowerCase() === 'yes' || raw['Canceled']?.trim() === '1'
         const divertedTo = (raw['Diverted To']?.trim() || raw['diverted_to']?.trim() || '').toUpperCase()
         let divertedAirportId: string | null = null
@@ -477,7 +544,8 @@ export function registerImportRoutes(app: FastifyInstance): void {
         const [created] = await db.insert(manualFlights).values({
           userId,
           airlineId,
-          flightNumber: row.flightNumber ?? null,
+          aircraftTypeId,
+          flightNumber,
           departureAirportId: depAirport.id,
           arrivalAirportId: arrAirport.id,
           scheduledDeparture: depUtc,
@@ -500,13 +568,13 @@ export function registerImportRoutes(app: FastifyInstance): void {
           arrGate,
           aircraftRegistration: row.registration ?? null,
           seat: row.seat ?? null,
-          seatType,
-          cabin: (row.cabin?.toLowerCase() as 'none' | 'eco' | 'premium' | 'business' | 'first') ?? 'none',
+          seatType: normalizeSeatType(seatType ?? undefined) ?? null,
+          cabin: normalizeCabin(row.cabin) ?? 'none',
           bookingReference: pnr,
           flightReason,
           note: row.note ?? null,
           sourceType: 'imported',
-          sourceName: body.format ?? 'generic',
+          sourceName: format,
           sourceRecordId: row.sourceRecordId ?? null,
           importBatchId: batchId,
           importedAt: new Date(),
@@ -522,7 +590,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
           source: 'import',
           importBatchId: batchId,
           seat: row.seat ?? null,
-          cabin: (row.cabin?.toLowerCase() as 'none' | 'eco' | 'premium' | 'business' | 'first') ?? 'none',
+          cabin: normalizeCabin(row.cabin) ?? 'none',
           note: row.note ?? null,
         })
 
