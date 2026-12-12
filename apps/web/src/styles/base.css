@@ -4,9 +4,10 @@
 * { margin: 0; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 legend { padding: 0; }
-html { height: 100%; -webkit-text-size-adjust: 100%; scroll-padding-top: 5.5rem; background: var(--bg); }
+html { height: 100%; -webkit-text-size-adjust: 100%; scroll-padding-top: 5.5rem; background: var(--bg); -webkit-tap-highlight-color: transparent; }
 
 body {
+  min-height: 100vh;
   min-height: 100dvh;
   background: var(--bg);
   color: var(--ink);
@@ -64,6 +65,14 @@ h1[tabindex="-1"]:focus, #main:focus { outline: none; }
 
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .5; }
+
+/* Touch: no 300ms tap delay and no accidental double-tap zoom on controls. */
+button, a, input, select, textarea, label, summary { touch-action: manipulation; }
+
+/* Installed PWAs should scroll like an app, not reload like a browser tab. */
+@media (display-mode: standalone) {
+  html, body { overscroll-behavior-y: none; }
+}
 
 /* ===== Buttons: always pills ===== */
 .btn, .btn-outline, .btn-ghost, .btn-danger {
@@ -143,6 +152,20 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .select--compact { width: auto; min-width: 9rem; border-radius: var(--radius-pill); padding-inline: var(--space-l) var(--space-m); }
 .form-error { color: var(--st-cancel-ink); font-size: var(--step--1); font-weight: 500; }
 .form-note { color: var(--ink-3); font-size: var(--step--1); }
+
+/* iOS zooms the viewport when a focused field is under 16px. The selectors
+   out-specify the .input/.select/.searchfield rules that set 15px. */
+@media (max-width: 767.98px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select:not([multiple]),
+  textarea:not([hidden]) { font-size: 16px; }
+}
+
+/* Coarse pointers get full-height touch targets. */
+@media (pointer: coarse) {
+  .iconbtn { width: 44px; height: 44px; }
+  .btn-quiet, .btn-quiet-danger { min-height: 44px; }
+}
 
 /* ===== Search + chips ===== */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
@@ -277,6 +300,7 @@ table.logtable th:last-child, table.logtable td:last-child { padding-inline-end:
 /* ===== Dialog ===== */
 .confirm-dialog {
   max-width: min(28rem, calc(100vw - 2rem)); margin: auto; padding: var(--space-xl);
+  max-height: calc(100dvh - 2rem); overflow-y: auto;
   border: 1px solid var(--line); border-radius: var(--radius-panel);
   background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float);
 }

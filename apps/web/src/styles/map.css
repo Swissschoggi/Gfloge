@@ -1,6 +1,18 @@
 /* The atlas: theme-aware geography. */
 
 .atlas-panel {
+  /* The map is always the "control room"; its chrome must stay legible in
+     both themes, so force the night text/surface tokens inside the panel. */
+  --ink: #ffffff;
+  --ink-2: #cfcfcf;
+  --ink-3: #a29fb2;
+  --surface: #05010d;
+  --surface-2: #150a2e;
+  --surface-3: #1e1140;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --accent-ink: #6db1ff;
+  --focus: #6db1ff;
   color: var(--ink);
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0;
   background: var(--map-ocean);

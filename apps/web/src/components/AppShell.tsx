@@ -41,6 +41,7 @@ const TABS_RIGHT = [
 export function AppShell() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine))
   const [menuOpen, setMenuOpen] = useState(false)
+  const [typing, setTyping] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   const navigate = useNavigate()
@@ -56,6 +57,26 @@ export function AppShell() {
     return () => {
       window.removeEventListener('online', on)
       window.removeEventListener('offline', off)
+    }
+  }, [])
+
+  // On phones the floating tab bar can sit over the field being edited once the
+  // keyboard opens; tuck it away while a form control has focus.
+  useEffect(() => {
+    const isField = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      target.matches('input, textarea, select, [contenteditable="true"]')
+    const onFocusIn = (event: FocusEvent) => {
+      if (isField(event.target)) setTyping(true)
+    }
+    const onFocusOut = () => {
+      requestAnimationFrame(() => setTyping(isField(document.activeElement)))
+    }
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('focusout', onFocusOut)
     }
   }, [])
 
@@ -106,7 +127,7 @@ export function AppShell() {
   })
 
   return (
-    <div className="shell">
+    <div className={typing ? 'shell shell--typing' : 'shell'}>
       {update.available && (
         <div role="status" className="announce announce--action">
           <span>A new version of Gfloge is available.</span>

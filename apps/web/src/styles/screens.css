@@ -2136,6 +2136,20 @@
     min-height: 40px;
   }
 
+  /* Keep the map controls narrow enough to clear the search field. */
+  .atlas-controls .atlas-controls__center {
+    width: 40px;
+    min-height: 40px;
+    padding-inline: 0;
+    font-size: 0;
+  }
+
+  .atlas-controls .atlas-controls__center::before {
+    content: "◎";
+    font-size: 18px;
+    line-height: 1;
+  }
+
   .atlas-panel__footer .atlas-panel__source {
     display: none;
   }

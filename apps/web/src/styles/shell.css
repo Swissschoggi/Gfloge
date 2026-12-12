@@ -98,19 +98,23 @@
 /* ===== Floating tab bar (mobile) ===== */
 .tabbar {
   display: none; position: fixed; z-index: var(--z-sidebar);
-  inset-inline: var(--space-m); bottom: max(var(--space-m), env(safe-area-inset-bottom));
+  left: max(var(--space-m), env(safe-area-inset-left));
+  right: max(var(--space-m), env(safe-area-inset-right));
+  bottom: max(var(--space-m), env(safe-area-inset-bottom));
   grid-template-columns: repeat(5, 1fr); align-items: center; justify-items: center;
   max-width: 26rem; margin-inline: auto; padding: 6px;
   background: var(--nav-bg);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
   border-radius: var(--radius-pill); box-shadow: var(--shadow-nav);
+  transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
 }
 .tabbar__item {
   display: grid; justify-items: center; gap: 2px; width: 100%; min-height: 48px; padding: 6px 4px;
   border-radius: var(--radius-pill); color: var(--ink-3);
-  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 .tabbar__item:hover { text-decoration: none; color: var(--ink); }
+.tabbar__item:active { transform: scale(.94); }
 .tabbar__item[aria-current="page"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .tabbar__label { font-size: 10.5px; font-weight: 600; line-height: 1; letter-spacing: 0; }
 .tabbar__add {
@@ -130,7 +134,12 @@
 @media (max-width: 959.98px) {
   .navpill__add { display: none; }
   .tabbar { display: grid; }
-  .main { padding-bottom: calc(var(--space-4xl) + env(safe-area-inset-bottom)); }
+  .main { padding-bottom: calc(env(safe-area-inset-bottom) + 7rem); }
+  .shell--typing .tabbar {
+    transform: translateY(calc(100% + 1.5rem));
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 @media (max-width: 599.98px) {
   .navwrap { padding: 8px var(--space-s) 0; }
@@ -162,3 +171,20 @@
 .authcard .btn { width: 100%; margin-top: var(--space-xs); }
 .authcard h1 { font-size: var(--step-3); }
 .demo-hint { color: var(--ink-3); font-size: var(--step--2); padding-top: var(--space-s); border-top: 1px solid var(--line); max-width: none; }
+
+/* Auth helper blocks: server commands for self-hosted password recovery. */
+.cmdblock {
+  margin: 0;
+  padding: var(--space-s) var(--space-m);
+  max-width: none;
+  overflow-x: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  color: var(--ink);
+}
+.cmdblock code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--step--1);
+}
