@@ -13,6 +13,8 @@ import { FlightDetailPage } from './pages/FlightDetailPage'
 import { MorePage } from './pages/MorePage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { SignInPage } from './pages/SignInPage'
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage'
+import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { ShareFlightPage } from './pages/ShareFlightPage'
 import { ShareTripPage } from './pages/ShareTripPage'
 import { SetupPage } from './pages/SetupPage'
@@ -27,6 +29,8 @@ export function Router() {
   return (
     <Routes>
       <Route path="/signin" element={<SignInPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/setup" element={<SetupPage />} />
       <Route path="/share/flight/:token" element={<ShareFlightPage />} />
       <Route path="/share/trip/:token" element={<ShareTripPage />} />

@@ -5,9 +5,9 @@ import {
   type FastifyReply,
   type FastifyRequest,
 } from 'fastify'
-import { and, eq, gt, sql } from 'drizzle-orm'
-import { auditLog, sessions, users } from '@gfloge/db'
-import { loginSchema, setupSchema, type AuthedUser, type MePayload } from '@gfloge/shared'
+import { and, eq, gt, lt, sql } from 'drizzle-orm'
+import { auditLog, passwordResets, sessions, users } from '@gfloge/db'
+import { loginSchema, resetPasswordSchema, setupSchema, type AuthedUser, type MePayload } from '@gfloge/shared'
 import { hashPassword, verifyPassword, newSessionToken, hashToken } from './crypto.js'
 
 export const SESSION_COOKIE = 'gf_session'
@@ -50,6 +50,7 @@ export function publicPath(url: string | undefined): boolean {
     path.startsWith('/assets/') ||
     path.startsWith('/api/v1/setup') ||
     path.startsWith('/api/v1/auth/login') ||
+    path.startsWith('/api/v1/auth/password-reset') ||
     path.startsWith('/api/v1/setup')
   )
 }
@@ -58,6 +59,7 @@ export const PUBLIC_PATHS = new Set<string>([
   '/api/health',
   '/api/v1/setup',
   '/api/v1/auth/login',
+  '/api/v1/auth/password-reset',
 ])
 
 /** Routes that require a session enforce it in the app-level onRequest hook. */
@@ -162,6 +164,60 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     reply.clearCookie(SESSION_COOKIE, { path: '/' })
     return { ok: true }
   })
+
+  // Complete a reset started by the server-side `reset-password` CLI. The raw
+  // token is only ever known to the person holding the link; the database
+  // stores its SHA-256 hash. Using a token consumes every reset token for that
+  // account and revokes all sessions.
+  app.post(
+    '/api/v1/auth/password-reset',
+    { config: { rateLimit: { max: 10, timeWindow: 60_000 } } },
+    async (req, reply) => {
+      const parsed = resetPasswordSchema.safeParse(req.body)
+      if (!parsed.success) {
+        return invalid(reply, parsed.error.issues[0]?.message ?? 'Check the reset token and new password.')
+      }
+      const rows = await app.db
+        .select({
+          userId: users.id,
+          email: users.email,
+          deactivatedAt: users.deactivatedAt,
+        })
+        .from(passwordResets)
+        .innerJoin(users, eq(users.id, passwordResets.userId))
+        .where(
+          and(
+            eq(passwordResets.tokenHash, hashToken(parsed.data.token)),
+            gt(passwordResets.expiresAt, new Date())
+          )
+        )
+        .limit(1)
+      const row = rows[0]
+      if (!row || row.deactivatedAt) {
+        return reply.code(400).send({
+          error: {
+            code: 'invalid_reset_token',
+            message: 'This reset link is invalid or has expired. Generate a new one.',
+          },
+        })
+      }
+
+      const passwordHash = await hashPassword(parsed.data.password)
+      await app.db.transaction(async (tx) => {
+        await tx.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, row.userId))
+        await tx.delete(passwordResets).where(eq(passwordResets.userId, row.userId))
+        await tx.delete(passwordResets).where(lt(passwordResets.expiresAt, new Date()))
+        await tx.delete(sessions).where(eq(sessions.userId, row.userId))
+        await tx.insert(auditLog).values({
+          actorUserId: row.userId,
+          action: 'password_reset',
+          subject: row.email,
+        })
+      })
+      reply.clearCookie(SESSION_COOKIE, { path: '/' })
+      return { ok: true }
+    }
+  )
 
   app.get('/api/v1/me', async (req) => {
     return { me: req.user }

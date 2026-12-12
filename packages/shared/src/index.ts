@@ -385,6 +385,12 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(10),
 })
 
+/** A one-time reset link token plus the new password it should set. */
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  password: z.string().min(10, 'Use at least 10 characters'),
+})
+
 export type ProviderStatus = {
   id: string
   displayName: string

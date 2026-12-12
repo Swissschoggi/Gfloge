@@ -17,6 +17,7 @@
     "lint": "npm run lint --workspace @gfloge/web && npm run lint --workspace @gfloge/api",
     "test": "npm test --workspace @gfloge/api",
     "migrate": "node --import tsx packages/db/migrate-cli.ts",
+    "reset-password": "node --import tsx apps/api/src/cli/reset-password.ts",
     "db-generate": "npm run db-generate --workspace @gfloge/db"
   },
   "devDependencies": {

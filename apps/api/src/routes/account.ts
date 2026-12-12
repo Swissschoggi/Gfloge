@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { auditLog, instanceSettings, providerState, sessions, users } from '@gfloge/db'
+import { auditLog, instanceSettings, passwordResets, providerState, sessions, users } from '@gfloge/db'
 import { changePasswordSchema, preferencesSchema } from '@gfloge/shared'
 import { hashPassword, verifyPassword } from '../crypto.js'
 import { SESSION_COOKIE } from '../auth.js'
@@ -61,6 +61,8 @@ export function registerAccountRoutes(app: FastifyInstance): void {
     }
     const passwordHash = await hashPassword(parsed.data.newPassword)
     await app.db.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, row.id))
+    // A normal password change also invalidates any pending reset links.
+    await app.db.delete(passwordResets).where(eq(passwordResets.userId, row.id))
     // Revoke every session, including current, then clear its cookie.
     await app.db.delete(sessions).where(eq(sessions.userId, row.id))
     reply.clearCookie(SESSION_COOKIE, { path: '/' })

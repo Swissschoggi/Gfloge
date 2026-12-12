@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../api/client'
 import type { MePayload } from '@gfloge/shared'
@@ -77,6 +77,7 @@ export function SignInPage() {
         <button className="btn" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        <Link to="/forgot-password" className="quietlink">Forgot your password?</Link>
         {setup.data?.seededDemo ? (
           <p className="demo-hint">Demo mode: marta@gfloge.demo / flighty-demo-1 · admin: admin@gfloge.demo / demo-admin-1</p>
         ) : null}
