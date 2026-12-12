@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { auditLog, instanceSettings, passwordResets, providerState, sessions, users } from '@gfloge/db'
 import { changePasswordSchema, preferencesSchema } from '@gfloge/shared'
 import { hashPassword, verifyPassword } from '../crypto.js'
@@ -9,18 +9,72 @@ const userId = (req: FastifyRequest): string => req.user!.id
 
 export function registerAccountRoutes(app: FastifyInstance): void {
   app.get('/api/v1/instance', async () => {
-    const rows = await app.db.select().from(instanceSettings).where(eq(instanceSettings.key, 'instance_name')).limit(1)
-    const value = rows[0]?.value as { name?: string } | undefined
-    return { name: value?.name ?? process.env.GF_INSTANCE_NAME ?? 'Gfloge' }
+    const rows = await app.db
+      .select()
+      .from(instanceSettings)
+      .where(inArray(instanceSettings.key, ['instance_name', 'public_url']))
+    const nameSetting = rows.find((row) => row.key === 'instance_name')?.value as { name?: string } | undefined
+    const urlSetting = rows.find((row) => row.key === 'public_url')?.value as { url?: string } | undefined
+    return {
+      name: nameSetting?.name ?? process.env.GF_INSTANCE_NAME ?? 'Gfloge',
+      publicUrl: urlSetting?.url ?? null,
+    }
   })
 
   app.patch('/api/v1/admin/instance', async (req, reply) => {
-    const body = req.body as { name?: unknown }
-    const name = typeof body?.name === 'string' ? body.name.trim() : ''
-    if (!name || name.length > 80) return reply.code(400).send({ error: { code: 'validation', message: 'Instance name must be 1 to 80 characters.' } })
-    await app.db.insert(instanceSettings).values({ key: 'instance_name', value: { name }, updatedBy: userId(req) }).onConflictDoUpdate({ target: instanceSettings.key, set: { value: { name }, updatedBy: userId(req), updatedAt: new Date() } })
-    await app.db.insert(auditLog).values({ actorUserId: userId(req), action: 'instance_name_changed', subject: name })
-    return { name }
+    const body = req.body as { name?: unknown; publicUrl?: unknown }
+    const name = typeof body?.name === 'string' ? body.name.trim() : undefined
+    if (name !== undefined && (!name || name.length > 80)) {
+      return reply.code(400).send({ error: { code: 'validation', message: 'Instance name must be 1 to 80 characters.' } })
+    }
+
+    let publicUrl: string | null | undefined
+    if (body?.publicUrl !== undefined) {
+      if (body.publicUrl === null || (typeof body.publicUrl === 'string' && body.publicUrl.trim() === '')) {
+        publicUrl = null
+      } else if (typeof body.publicUrl === 'string') {
+        try {
+          const parsed = new URL(body.publicUrl.trim())
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('protocol')
+          parsed.search = ''
+          parsed.hash = ''
+          publicUrl = parsed.toString().replace(/\/+$/, '')
+        } catch {
+          return reply.code(400).send({
+            error: { code: 'validation', message: 'Public URL must be a full http:// or https:// address.' },
+          })
+        }
+      } else {
+        return reply.code(400).send({
+          error: { code: 'validation', message: 'Public URL must be a full http:// or https:// address.' },
+        })
+      }
+    }
+
+    if (name === undefined && publicUrl === undefined) {
+      return reply.code(400).send({ error: { code: 'validation', message: 'Nothing to update.' } })
+    }
+
+    if (name !== undefined) {
+      await app.db.insert(instanceSettings).values({ key: 'instance_name', value: { name }, updatedBy: userId(req) }).onConflictDoUpdate({ target: instanceSettings.key, set: { value: { name }, updatedBy: userId(req), updatedAt: new Date() } })
+      await app.db.insert(auditLog).values({ actorUserId: userId(req), action: 'instance_name_changed', subject: name })
+    }
+    if (publicUrl !== undefined) {
+      if (publicUrl === null) {
+        await app.db.delete(instanceSettings).where(eq(instanceSettings.key, 'public_url'))
+      } else {
+        await app.db.insert(instanceSettings).values({ key: 'public_url', value: { url: publicUrl }, updatedBy: userId(req) }).onConflictDoUpdate({ target: instanceSettings.key, set: { value: { url: publicUrl }, updatedBy: userId(req), updatedAt: new Date() } })
+      }
+      await app.db.insert(auditLog).values({ actorUserId: userId(req), action: 'instance_url_changed', subject: publicUrl ?? 'cleared' })
+    }
+
+    const current = (await app.db.select().from(instanceSettings).where(inArray(instanceSettings.key, ['instance_name', 'public_url'])))
+    const currentName = current.find((row) => row.key === 'instance_name')?.value as { name?: string } | undefined
+    const currentUrl = current.find((row) => row.key === 'public_url')?.value as { url?: string } | undefined
+    return {
+      name: currentName?.name ?? process.env.GF_INSTANCE_NAME ?? 'Gfloge',
+      publicUrl: currentUrl?.url ?? null,
+    }
   })
 
   app.get('/api/v1/me/preferences', async (req) => {

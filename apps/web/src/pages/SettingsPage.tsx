@@ -786,21 +786,45 @@ function HistoricalPolicyForm({ policy }: { policy: HistoricalStatus['policy'] }
 function InstanceSettings() {
   const queryClient = useQueryClient()
   const health = useQuery({ queryKey: ['health'], queryFn: () => api.get<{ ok: boolean; db: { ok: boolean; tables: string; migrations: string }; providers: Array<{ id: string; configured: boolean; status: string }>; seed: { demo: boolean } }>('/api/health') })
-  const instance = useQuery({ queryKey: ['instance'], queryFn: () => api.get<{ name: string }>('/api/v1/instance') })
-  const [name, setName] = useState<string | undefined>(undefined)
+  const instance = useQuery({ queryKey: ['instance'], queryFn: () => api.get<{ name: string; publicUrl: string | null }>('/api/v1/instance') })
+  const [name, setName] = useState('')
+  const [publicUrl, setPublicUrl] = useState('')
   const [saved, setSaved] = useState(false)
-  useEffect(() => { if (instance.data) setName(instance.data.name) }, [instance.data])
-  const save = useMutation({ mutationFn: (value: string) => api.patch('/api/v1/admin/instance', { name: value }), onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: ['instance'] }) } })
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!instance.data) return
+    setName(instance.data.name)
+    // The address in the admin's browser is the public address people use.
+    setPublicUrl(instance.data.publicUrl ?? window.location.origin)
+  }, [instance.data])
+  const save = useMutation({
+    mutationFn: (value: { name: string; publicUrl: string }) => api.patch('/api/v1/admin/instance', value),
+    onSuccess: () => {
+      setSaved(true)
+      setError(null)
+      void queryClient.invalidateQueries({ queryKey: ['instance'] })
+    },
+    onError: (cause) => {
+      setSaved(false)
+      setError((cause as Error).message)
+    },
+  })
   return (
     <div className="settings-stack">
-      <form className="data-panel" onSubmit={(e) => { e.preventDefault(); if (name?.trim()) save.mutate(name.trim()) }}>
+      <form className="data-panel" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save.mutate({ name: name.trim(), publicUrl: publicUrl.trim() }) }}>
         <h2 className="data-panel__title">Instance</h2>
         <div className="field">
           <label htmlFor="instance-name">Instance name</label>
-          <input id="instance-name" className="input" maxLength={80} required value={name ?? ''} onChange={(e) => { setName(e.target.value); setSaved(false) }} />
+          <input id="instance-name" className="input" maxLength={80} required value={name} onChange={(e) => { setName(e.target.value); setSaved(false) }} />
         </div>
-        {saved && <p role="status" className="form-note">Instance name saved.</p>}
-        <button className="btn" type="submit" disabled={save.isPending || !name?.trim()}>
+        <div className="field">
+          <label htmlFor="instance-url">Public URL</label>
+          <input id="instance-url" className="input" type="url" inputMode="url" placeholder="https://flights.example.com" value={publicUrl} onChange={(e) => { setPublicUrl(e.target.value); setSaved(false) }} />
+          <p className="hint">The address people use to reach Gfloge. Password reset links printed by the CLI use this, so the link opens on your real domain instead of localhost.</p>
+        </div>
+        {saved && <p role="status" className="form-note">Instance settings saved.</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <button className="btn" type="submit" disabled={save.isPending || !name.trim()}>
           {save.isPending ? 'Saving…' : 'Save instance settings'}
         </button>
       </form>

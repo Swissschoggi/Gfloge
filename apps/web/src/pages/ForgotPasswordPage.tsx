@@ -33,6 +33,10 @@ export function ForgotPasswordPage() {
           new password; every signed-in session is revoked afterwards.
         </p>
         <p className="form-note">
+          The link uses the Public URL from Settings → Instance (or <code>GF_PUBLIC_URL</code>), so set that once
+          and it will open on your real domain instead of localhost.
+        </p>
+        <p className="form-note">
           Already signed in on another device? Change your password under Settings → Profile.
         </p>
 
